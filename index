@@ -1,0 +1,1174 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PartFinder SukiMotor Ultra</title>
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.0/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  
+  <!-- LIBRERÍA jsQR PARA ESCANEO QR -->
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+  
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    :root {
+      --azul-rey: #1d66c3;
+      --azul-oscuro: #0d4a99;
+      --azul-claro: #2975d4;
+      --rojo: #dc3545;
+      --verde: #28a745;
+      --blanco: #ffffff;
+      --gris-light: #f5f5f5;
+      --gris-dark: #555555;
+    }
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      background: #ffffff;
+      min-height: 100vh;
+      color: #000;
+      font-weight: 500;
+    }
+    .navbar-custom {
+      background: linear-gradient(135deg, #1d66c3 0%, #155ab5 100%);
+      box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+    }
+    .navbar-brand {
+      font-weight: 800;
+      font-size: 1.5rem;
+      color: var(--blanco) !important;
+    }
+    .modulo {
+      display: none;
+      animation: fadeIn 0.3s ease-in;
+    }
+    .modulo.active {
+      display: block;
+    }
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .card-modulo {
+      border: 2px solid #1d66c3;
+      border-radius: 12px;
+      box-shadow: 0 4px 12px rgba(29,102,195,0.15);
+      margin-bottom: 20px;
+      overflow: hidden;
+      font-weight: 600;
+      background: #FFFFFF;
+    }
+    .card-header-custom {
+      background: linear-gradient(135deg, #1d66c3 0%, #155ab5 100%);
+      color: var(--blanco);
+      padding: 15px;
+      font-weight: 700;
+    }
+    .card-body-custom {
+      padding: 20px;
+    }
+    .btn-primary-custom {
+      background: linear-gradient(135deg, #1d66c3 0%, #155ab5 100%);
+      border: none;
+      color: var(--blanco);
+      padding: 12px 24px;
+      border-radius: 8px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.3s ease;
+      width: 100%;
+      margin-bottom: 10px;
+    }
+    .btn-primary-custom:hover {
+      background: linear-gradient(135deg, #155ab5 0%, #0d4a99 100%);
+      transform: translateY(-2px);
+      box-shadow: 0 4px 8px rgba(29,102,195,0.3);
+    }
+    .btn-success-custom {
+      background: #28a745;
+      border: none;
+      color: var(--blanco);
+      padding: 12px 24px;
+      border-radius: 8px;
+      font-weight: 700;
+      cursor: pointer;
+      width: 100%;
+      margin-bottom: 10px;
+    }
+    .btn-warning-custom {
+      background: #ffc107;
+      border: none;
+      color: #000;
+      padding: 12px 24px;
+      border-radius: 8px;
+      font-weight: 700;
+      cursor: pointer;
+      width: 100%;
+      margin-bottom: 10px;
+    }
+    .btn-logout {
+      background: rgba(255, 255, 255, 0.2);
+      border: 1px solid rgba(255, 255, 255, 0.5);
+      color: var(--blanco);
+      padding: 8px 12px;
+      border-radius: 5px;
+      cursor: pointer;
+      transition: all 0.3s;
+      font-weight: 700;
+      font-size: 0.9rem;
+    }
+    .btn-logout:hover {
+      background: rgba(255, 255, 255, 0.3);
+    }
+    .btn-flotante {
+      position: fixed;
+      bottom: 30px;
+      right: 30px;
+      width: 60px;
+      height: 60px;
+      background: var(--rojo);
+      border: none;
+      border-radius: 50%;
+      color: var(--blanco);
+      font-size: 24px;
+      cursor: pointer;
+      box-shadow: 0 4px 12px rgba(220,53,69,0.3);
+      z-index: 999;
+      transition: all 0.3s ease;
+    }
+    .btn-flotante:hover {
+      transform: scale(1.1);
+    }
+    .input-group-custom {
+      margin-bottom: 15px;
+    }
+    .input-custom {
+      width: 100%;
+      padding: 12px;
+      border: 2px solid #1d66c3;
+      border-radius: 8px;
+      font-size: 16px;
+      font-weight: 600;
+      transition: border-color 0.3s ease;
+    }
+    .input-custom:focus {
+      outline: none;
+      border-color: #0d4a99;
+      box-shadow: 0 0 0 3px rgba(29,102,195,0.1);
+    }
+    .resultado-item {
+      background: #F5F9FD;
+      padding: 15px;
+      border-radius: 8px;
+      margin-bottom: 10px;
+      border-left: 4px solid #1d66c3;
+      cursor: pointer;
+      transition: all 0.3s ease;
+      font-weight: 600;
+    }
+    .alerta-custom {
+      padding: 15px;
+      border-radius: 8px;
+      margin-bottom: 15px;
+      border-left: 4px solid;
+      display: none;
+    }
+    .alerta-success {
+      background: #d4edda;
+      border-color: #28a745;
+      color: #155724;
+    }
+    .alerta-error {
+      background: #f8d7da;
+      border-color: var(--rojo);
+      color: #721c24;
+    }
+    .alerta-warning {
+      background: #fff3cd;
+      border-color: #ffc107;
+      color: #856404;
+    }
+    .alerta-info {
+      background: #d1ecf1;
+      border-color: #17a2b8;
+      color: #0c5460;
+    }
+    .container-custom {
+      max-width: 100%;
+      padding: 15px;
+      margin: 0 auto;
+      background: #ffffff;
+    }
+    @media (min-width: 768px) {
+      .container-custom {
+        max-width: 900px;
+        padding: 30px;
+      }
+    }
+    .user-badge {
+      background: rgba(255,255,255,0.25);
+      color: var(--blanco);
+      padding: 5px 12px;
+      border-radius: 20px;
+      font-size: 0.9rem;
+    }
+    .navbar-controls {
+      display: flex;
+      align-items: center;
+      gap: 15px;
+    }
+    .modal-overlay {
+      display: none;
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: rgba(0,0,0,0.5);
+      z-index: 10000;
+      align-items: center;
+      justify-content: center;
+    }
+    .modal-overlay.active {
+      display: flex;
+    }
+    .modal-content {
+      background: white;
+      border-radius: 12px;
+      padding: 30px;
+      max-width: 450px;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.3);
+      animation: slideIn 0.3s ease;
+    }
+    @keyframes slideIn {
+      from { opacity: 0; transform: translateY(-20px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .modal-title {
+      font-weight: 800;
+      color: #1d66c3;
+      margin-bottom: 15px;
+      font-size: 1.3rem;
+    }
+    .modal-message {
+      color: #555;
+      margin-bottom: 20px;
+      line-height: 1.6;
+    }
+    .modal-input {
+      width: 100%;
+      padding: 12px;
+      border: 2px solid #1d66c3;
+      border-radius: 8px;
+      font-size: 16px;
+      margin-bottom: 20px;
+      font-weight: 600;
+    }
+    .modal-buttons {
+      display: flex;
+      gap: 10px;
+      justify-content: flex-end;
+    }
+    .modal-btn {
+      padding: 10px 20px;
+      border: none;
+      border-radius: 8px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.3s;
+      font-size: 0.95rem;
+    }
+    .modal-btn-primary {
+      background: linear-gradient(135deg, #1d66c3 0%, #155ab5 100%);
+      color: white;
+    }
+    .modal-btn-primary:hover {
+      background: linear-gradient(135deg, #155ab5 0%, #0d4a99 100%);
+      transform: translateY(-2px);
+    }
+    .modal-btn-secondary {
+      background: #e9ecef;
+      color: #555;
+    }
+    .modal-btn-secondary:hover {
+      background: #dee2e6;
+    }
+    .modal-btn-success {
+      background: #28a745;
+      color: white;
+    }
+    .modal-btn-success:hover {
+      background: #218838;
+    }
+    .modal-btn-danger {
+      background: #dc3545;
+      color: white;
+    }
+    .modal-btn-danger:hover {
+      background: #c82333;
+    }
+    
+    .scanner-modal {
+      display: none;
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: rgba(0, 0, 0, 0.95);
+      z-index: 10001;
+      justify-content: center;
+      align-items: center;
+      flex-direction: column;
+    }
+    
+    .scanner-modal.active {
+      display: flex;
+    }
+    
+    .scanner-container {
+      position: relative;
+      width: 100%;
+      max-width: 500px;
+      background: #000;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+    }
+    
+    #video {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+    
+    .scanner-overlay {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 250px;
+      height: 250px;
+      border: 3px solid #28a745;
+      border-radius: 12px;
+      box-shadow: 0 0 20px rgba(40, 167, 69, 0.5);
+    }
+    
+    .scanner-controls {
+      display: flex;
+      gap: 10px;
+      margin-top: 20px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+    
+    .scanner-btn {
+      padding: 12px 24px;
+      border: none;
+      border-radius: 8px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.3s;
+      font-size: 0.95rem;
+    }
+    
+    .scanner-btn-primary {
+      background: #1d66c3;
+      color: white;
+    }
+    
+    .scanner-btn-primary:hover {
+      background: #155ab5;
+      transform: translateY(-2px);
+    }
+    
+    .scanner-btn-danger {
+      background: #dc3545;
+      color: white;
+    }
+    
+    .scanner-btn-danger:hover {
+      background: #c82333;
+      transform: translateY(-2px);
+    }
+    
+    .scanner-info {
+      color: white;
+      margin-top: 15px;
+      text-align: center;
+      font-size: 0.9rem;
+    }
+
+    #loadingSpinner {
+      display: none;
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 9999;
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 15px;
+      margin-bottom: 20px;
+    }
+    
+    .stat-card {
+      background: linear-gradient(135deg, #1d66c3 0%, #155ab5 100%);
+      color: white;
+      padding: 20px;
+      border-radius: 8px;
+      text-align: center;
+      box-shadow: 0 4px 12px rgba(29,102,195,0.15);
+    }
+    
+    .stat-value {
+      font-size: 32px;
+      font-weight: 800;
+      margin-bottom: 5px;
+    }
+    
+    .stat-label {
+      font-size: 14px;
+      opacity: 0.95;
+    }
+
+    .tab-buttons {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 15px;
+      border-bottom: 2px solid #ddd;
+    }
+    
+    .tab-button {
+      background: none;
+      border: none;
+      padding: 12px 20px;
+      cursor: pointer;
+      font-weight: 700;
+      color: #999;
+      border-bottom: 3px solid transparent;
+      transition: all 0.3s;
+    }
+    
+    .tab-button.active {
+      color: #1d66c3;
+      border-bottom-color: #1d66c3;
+    }
+
+    .item-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    
+    .item-ubicacion-badge {
+      display: inline-block;
+      padding: 4px 12px;
+      background: #e3f2fd;
+      color: #1d66c3;
+      border-radius: 20px;
+      font-size: 12px;
+      font-weight: 700;
+      margin-top: 8px;
+    }
+    
+    .item-ubicacion-badge.empty {
+      background: #ffebee;
+      color: #dc3545;
+    }
+
+    @keyframes spin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+  </style>
+</head>
+<body>
+
+<nav class="navbar navbar-custom">
+  <div class="container-fluid px-3">
+    <span class="navbar-brand">
+      <i class="fas fa-boxes"></i> PartFinder SukiMotor
+    </span>
+    <div class="navbar-controls">
+      <div class="user-badge">
+        <span id="userDisplay">Iniciando...</span>
+      </div>
+      <button onclick="logout()" class="btn-logout" title="Cerrar sesión" id="btnLogout" style="display: none;">
+        <i class="fas fa-sign-out-alt"></i> Logout
+      </button>
+    </div>
+  </div>
+</nav>
+
+<!-- MODAL DEL SCANNER -->
+<div id="scannerModal" class="scanner-modal">
+  <div class="scanner-container">
+    <video id="video" playsinline></video>
+    <div class="scanner-overlay"></div>
+  </div>
+  
+  <div class="scanner-controls">
+    <button class="scanner-btn scanner-btn-primary" onclick="cambiarCamara()" id="btnCamara">
+      <i class="fas fa-camera"></i> Cambiar Cámara
+    </button>
+    <button class="scanner-btn scanner-btn-danger" onclick="cerrarScanner()">
+      <i class="fas fa-times"></i> Cancelar
+    </button>
+  </div>
+  
+  <div class="scanner-info">
+    <p id="scannerStatus">Apunta a un código QR o código de barras</p>
+  </div>
+</div>
+
+<div id="loadingSpinner">
+  <div style="border: 5px solid #f3f3f3; border-top: 5px solid #1d66c3; border-radius: 50%; width: 50px; height: 50px; animation: spin 1s linear infinite;"></div>
+  <p style="text-align: center; margin-top: 15px; color: #1d66c3; font-weight: 700;">Cargando...</p>
+</div>
+
+<!-- MODAL CUSTOMIZADO -->
+<div id="modalOverlay" class="modal-overlay">
+  <div class="modal-content">
+    <h3 id="modalTitle" class="modal-title"></h3>
+    <p id="modalMessage" class="modal-message"></p>
+    <input type="text" id="modalInput" class="modal-input" style="display: none;" placeholder="">
+    <div id="modalButtons" class="modal-buttons"></div>
+  </div>
+</div>
+
+<div class="container-custom mt-4">
+
+  <div id="modulo-login" class="modulo active">
+    <div class="card-modulo">
+      <div class="card-header-custom text-center">
+        <h2 style="font-weight: 800;"><i class="fas fa-lock"></i> PartFinder Ultra</h2>
+        <p style="margin-top: 10px; font-size: 0.9rem;">Sistema de Gestión de Almacén</p>
+      </div>
+      <div class="card-body-custom">
+        <div class="input-group-custom">
+          <label class="mb-2">Email</label>
+          <input type="email" id="loginEmail" class="input-custom" placeholder="tu@email.com" value="admin@suz.com.pa">
+        </div>
+        <div class="input-group-custom">
+          <label class="mb-2">PIN</label>
+          <input type="password" id="loginPin" class="input-custom" placeholder="Ingresa tu PIN" value="1234">
+        </div>
+        <button class="btn-primary-custom" onclick="loginUser()">
+          <i class="fas fa-sign-in-alt"></i> INGRESAR
+        </button>
+        <div id="loginError" class="alerta-custom alerta-error"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="modulo-menu" class="modulo">
+    <div class="row g-3">
+      <div class="col-12 col-md-6">
+        <div class="card-modulo h-100" onclick="showModulo('buscar')">
+          <div class="card-header-custom text-center" style="cursor: pointer;">
+            <i class="fas fa-search" style="font-size: 2rem;"></i>
+            <h4 style="margin-top: 10px; font-weight: 800;">Buscar Código</h4>
+          </div>
+          <div class="card-body-custom text-center">
+            <p>Busca repuestos por código</p>
+          </div>
+        </div>
+      </div>
+      <div class="col-12 col-md-6">
+        <div class="card-modulo h-100" onclick="showModulo('ubicaciones')">
+          <div class="card-header-custom text-center" style="cursor: pointer;">
+            <i class="fas fa-map-marker-alt" style="font-size: 2rem;"></i>
+            <h4 style="margin-top: 10px; font-weight: 800;">Por Ubicación</h4>
+          </div>
+          <div class="card-body-custom text-center">
+            <p>Busca por ubicación</p>
+          </div>
+        </div>
+      </div>
+      <div class="col-12 col-md-6">
+        <div class="card-modulo h-100" onclick="showModulo('asignacion')">
+          <div class="card-header-custom text-center" style="cursor: pointer;">
+            <i class="fas fa-map-pin" style="font-size: 2rem;"></i>
+            <h4 style="margin-top: 10px; font-weight: 800;">Asignar Ubicación</h4>
+          </div>
+          <div class="card-body-custom text-center">
+            <p>Asigna ubicación a códigos</p>
+          </div>
+        </div>
+      </div>
+      <div class="col-12 col-md-6">
+        <div class="card-modulo h-100" onclick="showModulo('Estado de Ubicaciones')">
+          <div class="card-header-custom text-center" style="cursor: pointer;">
+            <i class="fas fa-chart-bar" style="font-size: 2rem;"></i>
+            <h4 style="margin-top: 10px; font-weight: 800;">Estado de Ubicaciones</h4>
+          </div>
+          <div class="card-body-custom text-center">
+            <p>Estadísticas de ubicaciones</p>
+          </div>
+        </div>
+      </div>
+      <div class="col-12 col-md-6">
+        <div class="card-modulo h-100" onclick="showModulo('verificar')">
+          <div class="card-header-custom text-center" style="cursor: pointer;">
+            <i class="fas fa-check-circle" style="font-size: 2rem;"></i>
+            <h4 style="margin-top: 10px; font-weight: 800;">Verificar Ubicación</h4>
+          </div>
+          <div class="card-body-custom text-center">
+            <p>Validar inventario físico</p>
+          </div>
+        </div>
+      </div>
+      <div class="col-12 col-md-6">
+        <div class="card-modulo h-100" onclick="showModulo('recepcion')">
+          <div class="card-header-custom text-center" style="cursor: pointer;">
+            <i class="fas fa-inbox" style="font-size: 2rem;"></i>
+            <h4 style="margin-top: 10px; font-weight: 800;">Recepción</h4>
+          </div>
+          <div class="card-body-custom text-center">
+            <p>Recibir nuevos repuestos</p>
+          </div>
+        </div>
+      </div>
+      <div class="col-12 col-md-6">
+        <div class="card-modulo h-100" onclick="showModulo('auditoria')">
+          <div class="card-header-custom text-center" style="cursor: pointer;">
+            <i class="fas fa-clipboard-check" style="font-size: 2rem;"></i>
+            <h4 style="margin-top: 10px; font-weight: 800;">Auditoría</h4>
+          </div>
+          <div class="card-body-custom text-center">
+            <p>Reportar estado de inventario</p>
+          </div>
+        </div>
+      </div>
+      <div class="col-12 col-md-6">
+        <div class="card-modulo h-100" onclick="showModulo('editar')">
+          <div class="card-header-custom text-center" style="cursor: pointer;">
+            <i class="fas fa-edit" style="font-size: 2rem;"></i>
+            <h4 style="margin-top: 10px; font-weight: 800;">Editar</h4>
+          </div>
+          <div class="card-body-custom text-center">
+            <p>Editar información de código</p>
+          </div>
+        </div>
+      </div>
+      <div class="col-12 col-md-6">
+        <div class="card-modulo h-100" onclick="showModulo('dashboard-jefe')">
+          <div class="card-header-custom text-center" style="cursor: pointer;">
+            <i class="fas fa-bar-chart" style="font-size: 2rem;"></i>
+            <h4 style="margin-top: 10px; font-weight: 800;">Dashboard Jefe</h4>
+          </div>
+          <div class="card-body-custom text-center">
+            <p>Estadísticas y rendimiento</p>
+          </div>
+        </div>
+      </div>
+      <div class="col-12 col-md-6">
+        <div class="card-modulo h-100" onclick="showModulo('admin')">
+          <div class="card-header-custom text-center" style="cursor: pointer;">
+            <i class="fas fa-cog" style="font-size: 2rem;"></i>
+            <h4 style="margin-top: 10px; font-weight: 800;">Panel Admin</h4>
+          </div>
+          <div class="card-body-custom text-center">
+            <p>Gestión de sistema</p>
+          </div>
+        </div>
+      </div>
+      <div class="col-12 col-md-6">
+        <div class="card-modulo h-100" onclick="showModulo('visualizador')">
+          <div class="card-header-custom text-center" style="cursor: pointer;">
+            <i class="fas fa-eye" style="font-size: 2rem;"></i>
+            <h4 style="margin-top: 10px; font-weight: 800;">Visualizador</h4>
+          </div>
+          <div class="card-body-custom text-center">
+            <p>Reportes y tendencias</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MÓDULO: BÚSQUEDA -->
+  <div id="modulo-buscar" class="modulo">
+    <div class="card-modulo">
+      <div class="card-header-custom">
+        <i class="fas fa-search"></i> Buscar Código
+      </div>
+      <div class="card-body-custom">
+        <div class="input-group-custom">
+          <label class="mb-2" style="font-weight: 700;">Ingresa código o escanea QR</label>
+          <input type="text" id="buscarInput" class="input-custom" placeholder="18137-93J01-000" autofocus onkeypress="if(event.key==='Enter') buscarCodigoGlobal()">
+        </div>
+        <button class="btn-primary-custom" onclick="buscarCodigoGlobal()"><i class="fas fa-search"></i> Buscar</button>
+        <button class="btn-primary-custom" onclick="abrirScanner('buscarInput')"><i class="fas fa-barcode"></i> Escanear</button>
+        <button class="btn-warning-custom" onclick="limpiarModulo('buscar')"><i class="fas fa-trash"></i> Limpiar</button>
+        <div id="buscarAlerta" class="alerta-custom"></div>
+        <div id="buscarResultados"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MÓDULO: BUSCAR POR UBICACIÓN -->
+  <div id="modulo-ubicaciones" class="modulo">
+    <div class="card-modulo">
+      <div class="card-header-custom">
+        <i class="fas fa-map-marker-alt"></i> Buscar por Ubicación
+      </div>
+      <div class="card-body-custom">
+        <div class="input-group-custom">
+          <label class="mb-2">Ingresa ubicación (Ej: B-1-A-01-A)</label>
+          <input type="text" id="ubicacionInput" class="input-custom" placeholder="B-1-A-01-A" autofocus onkeypress="if(event.key==='Enter') buscarUbicacion()">
+        </div>
+        <button class="btn-primary-custom" onclick="buscarUbicacion()"><i class="fas fa-search"></i> Buscar</button>
+        <button class="btn-primary-custom" onclick="abrirScanner('ubicacionInput')"><i class="fas fa-barcode"></i> Escanear</button>
+        <button class="btn-warning-custom" onclick="limpiarModulo('ubicaciones')"><i class="fas fa-trash"></i> Limpiar</button>
+        <div id="ubicacionAlerta" class="alerta-custom"></div>
+        <div id="ubicacionResultados"></div>
+        <button class="btn-success-custom" id="btnAgregarUbicacion" onclick="prepararAgregarCodigo()" style="display: none; margin-top: 15px;">
+          <i class="fas fa-plus"></i> Agregar Código a Esta Ubicación
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MÓDULO: ASIGNAR UBICACIÓN -->
+  <div id="modulo-asignacion" class="modulo">
+    <div class="card-modulo">
+      <div class="card-header-custom">
+        <i class="fas fa-map-pin"></i> Asignar Ubicación
+      </div>
+      <div class="card-body-custom">
+        <div class="input-group-custom">
+          <label class="mb-2" style="font-weight: 700;">Código del Repuesto</label>
+          <input type="text" id="codigoAsignacion" class="input-custom" placeholder="Escanea o ingresa código" autofocus onkeypress="if(event.key==='Enter') procesarCodigoManualAsignacion()">
+        </div>
+        <button class="btn-primary-custom" onclick="abrirScanner('codigoAsignacion')"><i class="fas fa-barcode"></i> Escanear Código</button>
+        <div class="input-group-custom">
+          <label class="mb-2" style="font-weight: 700;">Nueva Ubicación</label>
+          <input type="text" id="ubicacionAsignacion" class="input-custom" placeholder="Ej: B-1-A-01-A" onkeypress="if(event.key==='Enter') asignarUbicacionGlobal()">
+        </div>
+        <button class="btn-primary-custom" onclick="abrirScanner('ubicacionAsignacion')"><i class="fas fa-barcode"></i> Escanear Ubicación</button>
+        <button class="btn-success-custom" onclick="asignarUbicacionGlobal()"><i class="fas fa-check"></i> Asignar Ubicación</button>
+        <button class="btn-warning-custom" onclick="limpiarModulo('asignacion')"><i class="fas fa-trash"></i> Limpiar</button>
+        <div id="asignacionAlerta" class="alerta-custom"></div>
+        <div id="listaSinUbicacion" style="margin-top: 20px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MÓDULO: Estado de Ubicaciones -->
+  <div id="modulo-Estado de Ubicaciones" class="modulo">
+    <div class="card-modulo">
+      <div class="card-header-custom">
+        <i class="fas fa-chart-bar"></i> Estado de Ubicaciones - Estadísticas de Ubicación
+      </div>
+      <div class="card-body-custom">
+        <div class="stats-grid" id="statsContainer"></div>
+        
+        <div class="tab-buttons">
+          <button class="tab-button active" onclick="mostrarTabDashboard('con-ubicacion')">
+            ✅ Con Ubicación
+          </button>
+          <button class="tab-button" onclick="mostrarTabDashboard('sin-ubicacion')">
+            ⚠️ Sin Ubicación
+          </button>
+        </div>
+
+        <div id="tab-con-ubicacion" style="display: block;">
+          <div class="item-list" id="listaConUbicacion"></div>
+        </div>
+
+        <div id="tab-sin-ubicacion" style="display: none;">
+          <div class="item-list" id="listaSinUbicacionDash"></div>
+        </div>
+
+        <button class="btn-primary-custom" onclick="cargarDashboard()" style="margin-top: 15px;"><i class="fas fa-sync"></i> Actualizar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MÓDULO: VERIFICAR UBICACIÓN -->
+  <div id="modulo-verificar" class="modulo">
+    <div class="card-modulo">
+      <div class="card-header-custom">
+        <i class="fas fa-check-circle"></i> Verificar Ubicación
+      </div>
+      <div class="card-body-custom">
+        <div class="input-group-custom">
+          <label class="mb-2">Escanea la ubicación a verificar</label>
+          <input type="text" id="verificarUbicacionInput" class="input-custom" placeholder="B-1-A-01-A" autofocus onkeypress="if(event.key==='Enter') cargarUbicacionParaVerificar()">
+        </div>
+        <button class="btn-primary-custom" onclick="cargarUbicacionParaVerificar()"><i class="fas fa-search"></i> Cargar Ubicación</button>
+        <button class="btn-primary-custom" onclick="abrirScanner('verificarUbicacionInput')"><i class="fas fa-barcode"></i> Escanear</button>
+        <button class="btn-warning-custom" onclick="limpiarModulo('verificar')"><i class="fas fa-trash"></i> Limpiar</button>
+        <div id="verificarAlerta" class="alerta-custom"></div>
+        <div id="verificarResultados"></div>
+        <button class="btn-success-custom" id="btnFinalizarVerificacion" onclick="finalizarVerificacion()" style="display: none; margin-top: 15px;">
+          <i class="fas fa-check"></i> Finalizar Verificación
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MÓDULO: RECEPCIÓN -->
+  <div id="modulo-recepcion" class="modulo">
+    <div class="card-modulo">
+      <div class="card-header-custom">
+        <i class="fas fa-inbox"></i> Recepción de Repuestos
+      </div>
+      <div class="card-body-custom">
+        <div class="input-group-custom">
+          <label class="mb-2">Factura #</label>
+          <input type="text" id="recepcionFactura" class="input-custom" placeholder="FAC-2024-001" onchange="marcarCambios()">
+        </div>
+        <div class="input-group-custom">
+          <label class="mb-2">Escanea códigos (uno por uno)</label>
+          <input type="text" id="recepcionCodigoInput" class="input-custom" placeholder="Escanea aquí" autofocus onkeypress="if(event.key==='Enter') agregarARecepcionGlobal()">
+        </div>
+        <button class="btn-primary-custom" onclick="agregarARecepcionGlobal()"><i class="fas fa-plus"></i> Agregar</button>
+        <button class="btn-primary-custom" onclick="abrirScanner('recepcionCodigoInput')"><i class="fas fa-barcode"></i> Escanear</button>
+        <button class="btn-warning-custom" onclick="limpiarModulo('recepcion')"><i class="fas fa-trash"></i> Limpiar</button>
+        <div id="recepcionAlerta" class="alerta-custom"></div>
+        <div id="recepcionLista"></div>
+        <button class="btn-success-custom" id="btnFinalizarRecepcion" onclick="finalizarRecepcion()" style="display: none; margin-top: 15px;">
+          <i class="fas fa-paper-plane"></i> Enviar Reporte
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MÓDULO: AUDITORÍA -->
+  <div id="modulo-auditoria" class="modulo">
+    <div class="card-modulo">
+      <div class="card-header-custom">
+        <i class="fas fa-clipboard-check"></i> Auditoría de Inventario
+      </div>
+      <div class="card-body-custom">
+        <div class="input-group-custom">
+          <label class="mb-2">Código a auditar</label>
+          <input type="text" id="auditoriaCodigoInput" class="input-custom" placeholder="Código" autofocus onkeypress="if(event.key==='Enter') buscarParaAuditoriaGlobal()">
+        </div>
+        <button class="btn-primary-custom" onclick="buscarParaAuditoriaGlobal()"><i class="fas fa-search"></i> Buscar</button>
+        <button class="btn-primary-custom" onclick="abrirScanner('auditoriaCodigoInput')"><i class="fas fa-barcode"></i> Escanear</button>
+        <button class="btn-warning-custom" onclick="limpiarModulo('auditoria')"><i class="fas fa-trash"></i> Limpiar</button>
+        <div id="auditoriaAlerta" class="alerta-custom"></div>
+        <div id="auditoriaFormulario"></div>
+        <div id="auditoriaLista"></div>
+        <button class="btn-success-custom" id="btnFinalizarAuditoria" onclick="finalizarAuditoria()" style="display: none; margin-top: 15px;">
+          <i class="fas fa-paper-plane"></i> Enviar Auditoría
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MÓDULO: DASHBOARD (JEFE DE BODEGA) -->
+  <div id="modulo-dashboard-jefe" class="modulo">
+    <div class="card-modulo">
+      <div class="card-header-custom">
+        <i class="fas fa-chart-bar"></i> Dashboard - Jefe de Bodega
+      </div>
+      <div class="card-body-custom">
+        
+        <div style="margin-bottom: 30px;">
+          <h4 style="font-weight: 800; margin-bottom: 10px;">📊 Progreso de Verificaciones</h4>
+          <div style="background: #f5f5f5; border-radius: 8px; overflow: hidden; height: 30px;">
+            <div id="barrProgreso" style="background: linear-gradient(135deg, #28a745 0%, #20c997 100%); height: 100%; width: 0%; transition: width 0.3s ease; display: flex; align-items: center; justify-content: center; color: white; font-weight: 700; font-size: 12px;"></div>
+          </div>
+          <p style="text-align: right; font-size: 12px; margin-top: 5px; color: #666;">
+            <span id="verificacionesCompletadas">0</span> / <span id="verificacionesTotales">0</span>
+          </p>
+        </div>
+
+        <div class="stats-grid" style="margin-bottom: 30px;">
+          <div class="stat-card">
+            <div class="stat-value" id="totalArticulosCard">0</div>
+            <div class="stat-label">Total Artículos</div>
+          </div>
+          <div class="stat-card" style="background: linear-gradient(135deg, #17a2b8 0%, #00bcd4 100%);">
+            <div class="stat-value" id="totalUbicacionesCard">0</div>
+            <div class="stat-label">Ubicaciones</div>
+          </div>
+          <div class="stat-card" style="background: linear-gradient(135deg, #fd7e14 0%, #ff6c00 100%);">
+            <div class="stat-value" id="totalAuditoriasCard">0</div>
+            <div class="stat-label">Auditorías</div>
+          </div>
+          <div class="stat-card" style="background: linear-gradient(135deg, #6c757d 0%, #495057 100%);">
+            <div class="stat-value" id="totalRecepcionesCard">0</div>
+            <div class="stat-label">Recepciones</div>
+          </div>
+        </div>
+
+        <div style="margin-bottom: 30px;">
+          <h4 style="font-weight: 800; margin-bottom: 15px;">⚡ Rendimiento del Almacenista (Últimos 7 días)</h4>
+          <div style="overflow-x: auto;">
+            <table style="width: 100%; border-collapse: collapse;">
+              <thead>
+                <tr style="background: #f5f5f5;">
+                  <th style="padding: 12px; text-align: left; font-weight: 700; border-bottom: 2px solid #1d66c3;">Usuario</th>
+                  <th style="padding: 12px; text-align: center; font-weight: 700; border-bottom: 2px solid #1d66c3;">Códigos/Hora</th>
+                  <th style="padding: 12px; text-align: center; font-weight: 700; border-bottom: 2px solid #1d66c3;">Precisión</th>
+                  <th style="padding: 12px; text-align: center; font-weight: 700; border-bottom: 2px solid #1d66c3;">Intrusos</th>
+                  <th style="padding: 12px; text-align: center; font-weight: 700; border-bottom: 2px solid #1d66c3;">Estado</th>
+                </tr>
+              </thead>
+              <tbody id="tablaRendimiento">
+                <tr>
+                  <td colspan="5" style="text-align: center; padding: 20px; color: #999;">
+                    <i class="fas fa-spinner"></i> Cargando datos...
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <button class="btn-primary-custom" onclick="cargarDatosJefe()">
+          <i class="fas fa-sync"></i> Actualizar Datos
+        </button>
+        <button class="btn-success-custom" onclick="descargarReportePDF()">
+          <i class="fas fa-file-pdf"></i> Descargar Reporte PDF
+        </button>
+        <button class="btn-warning-custom" onclick="limpiarModulo('dashboard-jefe')">
+          <i class="fas fa-trash"></i> Limpiar
+        </button>
+
+        <div id="dashboardJefeAlerta" class="alerta-custom"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MÓDULO: PANEL ADMIN -->
+  <div id="modulo-admin" class="modulo">
+    <div class="card-modulo">
+      <div class="card-header-custom">
+        <i class="fas fa-cog"></i> Panel Administrativo
+      </div>
+      <div class="card-body-custom">
+
+        <div class="tab-buttons" id="tabsAdmin">
+          <button class="tab-button active" onclick="mostrarTabAdmin('usuarios')">
+            👥 Usuarios
+          </button>
+          <button class="tab-button" onclick="mostrarTabAdmin('reportes')">
+            📧 Reportes Automáticos
+          </button>
+          <button class="tab-button" onclick="mostrarTabAdmin('logs')">
+            📋 Historial de Logs
+          </button>
+        </div>
+
+        <!-- TAB 1: GESTIÓN DE USUARIOS -->
+        <div id="tab-usuarios" style="display: block;">
+          <h4 style="font-weight: 800; margin-bottom: 15px;">Gestión de Usuarios</h4>
+          
+          <div style="background: #f9f9f9; padding: 15px; border-radius: 8px; margin-bottom: 20px;">
+            <button class="btn-success-custom" onclick="abrirModalNuevoUsuario()">
+              <i class="fas fa-user-plus"></i> Agregar Usuario
+            </button>
+          </div>
+
+          <div style="overflow-x: auto;">
+            <table style="width: 100%; border-collapse: collapse;">
+              <thead>
+                <tr style="background: #f5f5f5;">
+                  <th style="padding: 12px; text-align: left; font-weight: 700; border-bottom: 2px solid #1d66c3;">Email</th>
+                  <th style="padding: 12px; text-align: left; font-weight: 700; border-bottom: 2px solid #1d66c3;">Rol</th>
+                  <th style="padding: 12px; text-align: left; font-weight: 700; border-bottom: 2px solid #1d66c3;">Estado</th>
+                  <th style="padding: 12px; text-align: left; font-weight: 700; border-bottom: 2px solid #1d66c3;">Último Acceso</th>
+                  <th style="padding: 12px; text-align: center; font-weight: 700; border-bottom: 2px solid #1d66c3;">Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="tablaUsuarios">
+                <tr>
+                  <td colspan="5" style="text-align: center; padding: 20px; color: #999;">
+                    <i class="fas fa-spinner"></i> Cargando usuarios...
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- TAB 2: REPORTES AUTOMÁTICOS -->
+        <div id="tab-reportes" style="display: none;">
+          <h4 style="font-weight: 800; margin-bottom: 15px;">Configuración de Reportes Automáticos</h4>
+          
+          <div class="input-group-custom">
+            <label class="mb-2">Destinatarios (separados por comas)</label>
+            <textarea id="reportesDestinarios" class="input-custom" rows="3" placeholder="correo1@example.com, correo2@example.com"></textarea>
+          </div>
+
+          <div class="input-group-custom">
+            <label class="mb-2">Frecuencia de Reportes</label>
+            <select id="frecuenciaReportes" class="input-custom">
+              <option value="diario">Diario</option>
+              <option value="semanal" selected>Semanal</option>
+              <option value="mensual">Mensual</option>
+            </select>
+          </div>
+
+          <div class="input-group-custom">
+            <label class="mb-2">Tipo de Reporte</label>
+            <div style="display: flex; gap: 10px; margin-top: 10px;">
+              <label style="display: flex; align-items: center; gap: 8px;">
+                <input type="checkbox" id="reporteVerificaciones" checked> Verificaciones
+              </label>
+              <label style="display: flex; align-items: center; gap: 8px;">
+                <input type="checkbox" id="reporteRecepciones" checked> Recepciones
+              </label>
+              <label style="display: flex; align-items: center; gap: 8px;">
+                <input type="checkbox" id="reporteAuditorias" checked> Auditorías
+              </label>
+            </div>
+          </div>
+
+          <button class="btn-success-custom" onclick="guardarConfiguracionReportes()">
+            <i class="fas fa-save"></i> Guardar Configuración
+          </button>
+          <button class="btn-primary-custom" onclick="enviarReporteManual()">
+            <i class="fas fa-paper-plane"></i> Enviar Reporte Ahora
+          </button>
+
+          <div id="reportesAlerta" class="alerta-custom" style="margin-top: 15px;"></div>
+        </div>
+
+        <!-- TAB 3: HISTORIAL DE LOGS -->
+        <div id="tab-logs" style="display: none;">
+          <h4 style="font-weight: 800; margin-bottom: 15px;">Historial del Sistema</h4>
+          
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 15px;">
+            <div class="input-group-custom">
+              <label class="mb-2">Filtrar por usuario</label>
+              <input type="text" id="filtroUsuarioLogs" class="input-custom" placeholder="ej: admin@suz.com.pa">
+            </div>
+            <div class="input-group-custom">
+              <label class="mb-2">Límite de registros</label>
+              <input type="number" id="limiteLogs" class="input-custom" value="50" min="10" max="500">
+            </div>
+          </div>
+
+          <button class="btn-primary-custom" onclick="cargarLogs()">
+            <i class="fas fa-search"></i> Buscar Logs
+          </button>
+
+          <div style="margin-top: 20px; max-height: 600px; overflow-y: auto;">
+            <div id="listaLogs">
+              <p style="text-align: center; color: #999; padding: 20px;">Haz clic en "Buscar Logs" para cargar</p>
+            </div>
+          </div>
+        </div>
+
+        <div id="adminAlerta" class="alerta-custom" style="margin-top: 15px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MÓDULO: VISUALIZADOR (READ-ONLY) -->
+  <div id="modulo-visualizador" class="modulo">
+    <div class="card-modulo">
+      <div class="card-header-custom">
+        <i class="fas fa-eye"></i> Visualizador - Reportes y Tendencias
+      </div>
+      <div class="card-body-custom">
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 15px; margin-bottom: 20px;">
+          <div class="input-group-custom">
+            <label class="mb-2">Fecha Inicio</label>
+            <input type="date" id="filtroFechaInicio" class="input-custom">
+          </div>
+          <div class="input-group-custom">
+            <label class="mb-2">Fecha Fin</label>
+            <input type="date" id="filtroFechaFin" class="input-custom">
+          </div>
+          <div class="input-group-custom">
+            <label class="mb-2">Usuario</label>
+            <input type="text" id="filtroUsuarioVis" class="input-custom" placeholder="Opcional">
+          </div>
+        </div>
+
+        <div class="stats-grid" style="margin-bottom: 30px;">
+          <div class="stat-card">
+            <div class="stat-value" id="vizVerificaciones">0</div>
+            <div class="stat-label">Verificaciones</div>
+          </div>
+          <div class="stat-card" style="background: linear-gradient(135deg, #28a745 0%, #20c997 100%);">
+            <div class="stat-value" id="vizRecepciones">0</div>
+            <div class="stat-label">Recepciones</div>
+          </div>
+          <div class="stat-card" style="background: linear-gradient(135deg, #dc3545 0%, #c82333 100%);">
+            <div class="stat-value" id="vizAuditorias">0</div>
+            <div class="stat-label">Auditorías</div>
+          </div>
+          <div class="stat-card" style="background: linear-gradient(135deg, #6c757d 0%, #495057 100%);">
+            <div class="stat-value" id="vizPrecision">0%</div>
+            <div class="stat-label">Precisión Promedio</div>
+          </div>
+        </div>
+
+        <h4 style="font-weight: 800; margin-bottom: 15px;">📋 Detalle de Operaciones</h4>
+        <div style="overflow-x: auto; max-height: 500px; overflow-y: auto;">
+          <table style="width: 100%; border-collapse: collapse;">
+            <thead>
+              <tr style="background: #f5f5f5; position: sticky; top: 0;">
+                <th style="padding: 12px; text-align: left; font-weight: 700; border-bottom: 2px solid #1d66c3;">Fecha</th>
+                <th style="padding: 12px; text-align: left; font-weight: 700; border-bottom: 2px solid #1d66c3;">Tipo</th>
+                <th style="padding: 12px; text-align: left; font-weight: 700; border-bottom: 2px solid #1d66c3;">Usuario</th>
+                <th style="padding: 12px; text-align: left; font-weight: 700; border-bottom: 2px solid #1d66c3;">Código</th>
+                <th style="padding: 12px; text-align: left; font-weight: 700; border-bottom: 2px solid #1d66c3;">Estado</th>
+              </tr>
+            </thead>
+            <tbody id="tablaDetalleViz">
+              <tr>
+                <td colspan="5" style="text-align: center; padding: 20px; color: #999;">
+                  Completa los filtros y haz clic en "Cargar Datos"
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div style="margin-top: 20px;">
+          <button class="btn-primary-custom" onclick="cargarDatosVisualizador()">
+            <i class="fas fa-search"></i> Cargar Datos
+          </button>
+          <button class="btn-success-custom" onclick="descargarReporteVisualizador()">
+            <i class="fas fa-download"></i> Descargar Reporte
+          </button>
+          <button class="btn-warning-custom" onclick="limpiarModulo('visualizador')">
+            <i class="fas fa-trash"></i> Limpiar
+          </button>
+        </div>
+
+        <div id="visualizadorAlerta" class="alerta-custom" style="margin-top: 15px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MÓDULO: EDITAR -->
+  <div id="modulo-editar" class="modulo">
+    <div class="card-modulo">
+      <div class="card-header-custom">
+        <i class="fas fa-edit"></i> Editar Repuesto
+      </div>
+      <div class="card-body-custom">
+        <div class="input-group-custom">
+          <label class="mb-2">Busca el código a editar</label>
+          <input type="text" id="editarCodigoInput" class="input-custom" placeholder="Código" autofocus onkeypress="if(event.key==='Enter') buscarParaEditarGlobal()">
+        </div>
+        <button class="btn-primary-custom" onclick="buscarParaEditarGlobal()"><i class="fas fa-search"></i> Buscar</button>
+        <button class="btn-primary-custom" onclick="abrirScanner('editarCodigoInput')"><i class="fas fa-barcode"></i> Escanear</button>
+        <button class="btn-warning-custom" onclick="limpiarModulo('editar')"><i class="fas fa-trash"></i> Limpiar</button>
+        <div id="editarAlerta" class="alerta-custom"></div>
+        <div id="editarFormulario"></div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<button class="btn-flotante" onclick="volverAlMenu()" title="Volver al menú">
+  <i class="fas fa-home"></i>
+</button>

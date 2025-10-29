@@ -1,0 +1,2814 @@
+// ========================================
+// PARTFINDER SUKIMOTOR - BACKEND COMPLETO
+// ✅ VERSIÓN INTEGRADA CON EMAILS ROBUSOS
+// Google Apps Script v8 - OPTIMIZADO
+// 
+// INSTRUCCIONES:
+// 1. Abre tu Google Sheet
+// 2. Extensiones → Apps Script
+// 3. Borra TODO el código en "Code.gs"
+// 4. Pega ESTE código COMPLETO
+// 5. Guarda (Ctrl+S)
+// 6. Listo ✅
+// ========================================
+
+const CONFIG = {
+  SHEET_ID: "1S98-l431yUGJ0qAW2sJzR-U6R-dAfzTxRL9Dfcy-Lqc",
+  EMAIL_REPORTE: "soporte@suz.com.pa",
+};
+
+// ========================================
+// ⚡ CACHÉ GLOBAL PARA ACELERAR BÚSQUEDAS
+// ========================================
+
+let CACHE_INVENTARIO = null;
+let CACHE_TIMESTAMP = 0;
+
+function getCachedInventario() {
+  const now = Date.now();
+  if (CACHE_INVENTARIO && (now - CACHE_TIMESTAMP) < 5 * 60 * 1000) {
+    return CACHE_INVENTARIO;
+  }
+  
+  const sm = new SheetManager();
+  CACHE_INVENTARIO = sm.getInventarioData();
+  CACHE_TIMESTAMP = now;
+  return CACHE_INVENTARIO;
+}
+
+function clearCacheInventario() {
+  CACHE_INVENTARIO = null;
+  CACHE_TIMESTAMP = 0;
+}
+
+// ========================================
+// 🧹 LIMPIEZA DE CÓDIGOS - VERSION CORREGIDA
+// ========================================
+
+function cleanPartCode(qrData) {
+  if (!qrData || typeof qrData !== 'string') {
+    return { clean: "", isValid: false, info: "Entrada inválida" };
+  }
+
+  let codigo = qrData.trim();
+  const original = codigo;
+
+  // 1️⃣ Convertir comillas simples ' a guiones -
+  codigo = codigo.replace(/'/g, '-');
+
+  // 2️⃣ Si contiene COMAS - extraer el segmento válido
+  if (codigo.includes(',')) {
+    const partes = codigo.split(',');
+    for (let parte of partes) {
+      parte = parte.trim();
+      if (parte && /^[A-Z0-9\-]{5,17}$/.test(parte.toUpperCase())) {
+        codigo = parte.toUpperCase();
+        break;
+      }
+    }
+  }
+
+  // 3️⃣ Si contiene CORCHETES [] - tomar solo lo que está ANTES
+  if (codigo.includes('[')) {
+    codigo = codigo.split('[')[0].trim();
+  }
+
+  // 4️⃣ Mayúsculas y limpiar espacios
+  codigo = codigo.toUpperCase().replace(/\s+/g, '');
+
+  // 5️⃣ VALIDACIÓN SYM (17 caracteres exactos con guiones)
+  const patternSYM17 = /^[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{5}-[A-Z0-9]{2}$/;
+  const patternSYM14 = /^[A-Z0-9]{5}-[A-Z0-9]{3}-[A-Z0-9]{4}-[A-Z0-9]{2}$/;
+
+  if (patternSYM17.test(codigo) || patternSYM14.test(codigo)) {
+    return {
+      clean: codigo,
+      isValid: true,
+      isSYM: true,
+      manualReview: false,
+      info: "SYM válido"
+    };
+  }
+
+  // 6️⃣ Remover caracteres inválidos
+  codigo = codigo.replace(/[^A-Z0-9\-]/g, '');
+  codigo = codigo.replace(/\-+/g, '-').replace(/^-+|-+$/g, '');
+
+  // 7️⃣ Si es > 15 caracteres, truncar y marcar para revisión
+  let needsManualReview = false;
+  if (codigo.length > 15) {
+    codigo = codigo.substring(0, 15);
+    needsManualReview = true;
+  }
+
+  // 8️⃣ Validación mínima (5+ caracteres)
+  if (codigo.length < 5) {
+    return {
+      clean: codigo,
+      isValid: false,
+      manualReview: true,
+      info: "Código muy corto"
+    };
+  }
+
+  return {
+    clean: codigo,
+    isValid: true,
+    isSYM: false,
+    manualReview: needsManualReview,
+    info: needsManualReview ? "Truncado a 15 caracteres" : "OK"
+  };
+}
+
+// ========================================
+// 📊 SHEET MANAGER - GESTIÓN DE DATOS
+// ========================================
+
+class SheetManager {
+  constructor() {
+    this.ss = SpreadsheetApp.openById(CONFIG.SHEET_ID);
+    this.cache = CacheService.getScriptCache();
+  }
+
+  getOrCreateSheet(name, headers = []) {
+    let sheet = this.ss.getSheetByName(name);
+    if (!sheet) {
+      sheet = this.ss.insertSheet(name);
+      if (headers.length > 0) {
+        sheet.appendRow(headers);
+      }
+    }
+    return sheet;
+  }
+
+  initializeDatabase() {
+  const sheets = [
+  { name: "Inventario", headers: ["Código", "Descripción", "Marca", "Ubicación Principal", "Ubicación 2", "Ubicación 3"] },
+  { name: "Usuarios", headers: ["Email", "PIN", "Hash", "Salt", "Rol", "Permisos", "Activo", "FechaCreacion", "UltimoAcceso"] },
+  { name: "Verificaciones", headers: ["Fecha", "Ubicación", "Validados", "Intrusos", "Faltantes", "Tasa_Éxito", "Usuario", "Detalles"] },  // ← NUEVA
+  { name: "Auditorías", headers: ["ID", "Código", "Estado", "Cantidad", "Fecha", "Usuario", "Notas"] },
+  { name: "Recepciones", headers: ["ID", "Código", "Cantidad", "Factura", "Fecha", "Usuario"] },
+  { name: "Logs", headers: ["Timestamp", "Usuario", "Acción", "Detalles", "Estado"] }
+];
+
+    sheets.forEach(sheetConfig => {
+      this.getOrCreateSheet(sheetConfig.name, sheetConfig.headers);
+    });
+
+    this.createDefaultUsers();
+  }
+
+  createDefaultUsers() {
+    const usuariosSheet = this.getOrCreateSheet("Usuarios");
+    const datos = usuariosSheet.getDataRange().getValues();
+    
+    if (datos.length === 1) {
+      const { hash, salt } = hashPIN("1234");
+      usuariosSheet.appendRow([
+        "admin@suz.com.pa",
+        "1234",
+        hash,
+        salt,
+        "Admin",
+        JSON.stringify({ buscar: true, ubicaciones: true, verificar: true, recepcion: true, auditoria: true, editar: true, dashboard: true, admin: true }),
+        true,
+        new Date().toLocaleString("es-PA"),
+        ""
+      ]);
+    }
+  }
+
+  getInventarioData() {
+    const sheet = this.ss.getSheetByName("Inventario");
+    const datos = sheet.getDataRange().getValues();
+    const headers = datos[0];
+    const registros = datos.slice(1).map(row => {
+      let obj = {};
+      headers.forEach((header, i) => {
+        obj[header] = row[i] || "";
+      });
+      return obj;
+    });
+    return registros;
+  }
+
+  searchInventario(term, fieldIndex = 0) {
+    const inventario = getCachedInventario();
+    const headers = ["Código", "Descripción", "Marca", "Ubicación Principal", "Ubicación 2", "Ubicación 3"];
+    
+    term = term.toString().toUpperCase();
+    const fieldName = headers[fieldIndex];
+    
+    return inventario.filter(item => {
+      const fieldValue = (item[fieldName] || "").toString().toUpperCase();
+      return fieldValue.includes(term);
+    });
+  }
+
+  updateRecord(sheetName, searchField, searchValue, updateData) {
+    const sheet = this.getOrCreateSheet(sheetName);
+    const datos = sheet.getDataRange().getValues();
+    const headers = datos[0];
+    
+    for (let i = 1; i < datos.length; i++) {
+      let fieldIndex = headers.indexOf(searchField);
+      if (fieldIndex !== -1 && datos[i][fieldIndex].toString().toUpperCase() === searchValue.toUpperCase()) {
+        Object.keys(updateData).forEach(key => {
+          const colIndex = headers.indexOf(key);
+          if (colIndex !== -1) {
+            sheet.getRange(i + 1, colIndex + 1).setValue(updateData[key]);
+          }
+        });
+        clearCacheInventario();
+        return true;
+      }
+    }
+    return false;
+  }
+}
+
+// ========================================
+// 🔐 SESIÓN PERSISTENTE
+// ========================================
+
+class SessionManager {
+  constructor() {
+    this.userProperties = PropertiesService.getUserProperties();
+  }
+
+  setSession(userData) {
+    this.userProperties.setProperty("currentUser", JSON.stringify(userData));
+    this.userProperties.setProperty("sessionTimestamp", new Date().getTime().toString());
+  }
+
+  getSession() {
+    const userJson = this.userProperties.getProperty("currentUser");
+    const timestamp = this.userProperties.getProperty("sessionTimestamp");
+    
+    if (!userJson || !timestamp) {
+      return null;
+    }
+    
+    const age = new Date().getTime() - parseInt(timestamp);
+    if (age > 24 * 60 * 60 * 1000) {
+      this.clearSession();
+      return null;
+    }
+    
+    return JSON.parse(userJson);
+  }
+
+  clearSession() {
+    this.userProperties.deleteProperty("currentUser");
+    this.userProperties.deleteProperty("sessionTimestamp");
+  }
+
+  isSessionActive() {
+    return this.getSession() !== null;
+  }
+}
+
+// ========================================
+// 🔑 AUTENTICACIÓN
+// ========================================
+
+function hashPIN(pin, salt = "") {
+  if (!salt) {
+    salt = Utilities.getUuid().substring(0, 16);
+  }
+  const hash = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, pin + salt);
+  return { hash: Utilities.base64Encode(hash), salt: salt };
+}
+
+function verifyPIN(inputPIN, storedHash, salt) {
+  const { hash } = hashPIN(inputPIN, salt);
+  return hash === storedHash;
+}
+
+function authenticateUser(email, pin) {
+  const sm = new SheetManager();
+  const usuariosSheet = sm.ss.getSheetByName("Usuarios");
+  const datos = usuariosSheet.getDataRange().getValues();
+
+  for (let i = 1; i < datos.length; i++) {
+    if (datos[i][0] === email && datos[i][6]) {
+      const storedHash = datos[i][2];
+      const salt = datos[i][3];
+      
+      if (verifyPIN(pin, storedHash, salt)) {
+        const userData = {
+          success: true,
+          email: email,
+          rol: datos[i][4],
+          permisos: JSON.parse(datos[i][5]),
+          token: Utilities.getUuid()
+        };
+        
+        const sessionMgr = new SessionManager();
+        sessionMgr.setSession(userData);
+        
+        return userData;
+      }
+    }
+  }
+
+  return { success: false, message: "Email o PIN incorrecto" };
+}
+
+function getSessionUser() {
+  const sessionMgr = new SessionManager();
+  const user = sessionMgr.getSession();
+  
+  if (!user) {
+    return { success: false, message: "Sesión expirada", requireLogin: true };
+  }
+  
+  return { success: true, user: user };
+}
+
+function logoutUser() {
+  const sessionMgr = new SessionManager();
+  sessionMgr.clearSession();
+  return { success: true };
+}
+
+// ========================================
+// 🔍 BÚSQUEDA - RÁPIDA CON CACHÉ
+// ========================================
+
+function buscarCodigo(codigo) {
+  const cleanInfo = cleanPartCode(codigo);
+  const sm = new SheetManager();
+  const resultados = sm.searchInventario(cleanInfo.clean, 0);
+  
+  return {
+    originalInput: codigo,
+    cleanedCode: cleanInfo.clean,
+    isValid: cleanInfo.isValid,
+    isSYM: cleanInfo.isSYM,
+    manualReview: cleanInfo.manualReview,
+    info: cleanInfo.info,
+    resultados: resultados,
+    count: resultados.length
+  };
+}
+
+function buscarCodigoRecepcion(codigo) { return buscarCodigo(codigo); }
+function buscarCodigoAuditoria(codigo) { return buscarCodigo(codigo); }
+function buscarCodigoEditar(codigo) { return buscarCodigo(codigo); }
+
+function buscarCodigoVerificacion(codigo) {
+  const cleanInfo = cleanPartCode(codigo);
+  return {
+    originalInput: codigo,
+    cleanedCode: cleanInfo.clean,
+    isValid: cleanInfo.isValid,
+    isSYM: cleanInfo.isSYM
+  };
+}
+
+function buscarPorUbicacion(ubicacion) {
+  const sm = new SheetManager();
+  const ubicacionNormalizada = ubicacion.replace(/'/g, "-").toUpperCase();
+  const inventario = getCachedInventario();
+  
+  const resultados = inventario.filter(row => {
+    const ub1 = (row['Ubicación Principal'] || "").toString().replace(/'/g, "-").toUpperCase();
+    const ub2 = (row['Ubicación 2'] || "").toString().replace(/'/g, "-").toUpperCase();
+    const ub3 = (row['Ubicación 3'] || "").toString().replace(/'/g, "-").toUpperCase();
+    
+    return ub1 === ubicacionNormalizada || ub2 === ubicacionNormalizada || ub3 === ubicacionNormalizada;
+  });
+
+  return {
+    ubicacion: ubicacion,
+    resultados: resultados,
+    count: resultados.length
+  };
+}
+
+// ========================================
+// 📍 GESTIÓN DE UBICACIONES
+// ========================================
+
+function obtenerRepuesosSinUbicacion() {
+  const inventario = getCachedInventario();
+  // ✅ CORRECCIÓN: Validar que sea string antes de usar .trim()
+  return inventario.filter(r => {
+    const ubicacion = r['Ubicación Principal'];
+    return !ubicacion || typeof ubicacion !== 'string' || ubicacion.trim() === '';
+  });
+}
+
+function obtenerRepuestosConUbicacion() {
+  const inventario = getCachedInventario();
+  // ✅ CORRECCIÓN: Validar que sea string antes de usar .trim()
+  return inventario.filter(r => {
+    const ubicacion = r['Ubicación Principal'];
+    return ubicacion && typeof ubicacion === 'string' && ubicacion.trim() !== '';
+  });
+}
+
+function asignarUbicacionCodigo(codigo, ubicacion) {
+  try {
+    const cleanInfo = cleanPartCode(codigo);
+    const sm = new SheetManager();
+    const success = sm.updateRecord("Inventario", "Código", cleanInfo.clean, { "Ubicación Principal": ubicacion });
+    
+    if (success) {
+      return { success: true, message: "Ubicación asignada" };
+    } else {
+      return { success: false, message: "Código no encontrado: " + cleanInfo.clean };
+    }
+  } catch (error) {
+    return { success: false, message: error.toString() };
+  }
+}
+
+function obtenerEstadisticasDashboard() {
+  const inventario = getCachedInventario();
+  // ✅ CORRECCIÓN: Validar que sea string antes de usar .trim()
+  const conUbicacion = inventario.filter(r => {
+    const ubicacion = r['Ubicación Principal'];
+    return ubicacion && typeof ubicacion === 'string' && ubicacion.trim() !== '';
+  });
+  const sinUbicacion = inventario.filter(r => {
+    const ubicacion = r['Ubicación Principal'];
+    return !ubicacion || typeof ubicacion !== 'string' || ubicacion.trim() === '';
+  });
+  
+  return {
+    totalRepuestos: inventario.length,
+    conUbicacion: conUbicacion.length,
+    sinUbicacion: sinUbicacion.length,
+    porcentajeUbicados: inventario.length > 0 ? ((conUbicacion.length / inventario.length) * 100).toFixed(1) : 0
+  };
+}
+
+// ========================================
+// ✏️ EDITAR
+// ========================================
+
+function guardarEdicionEnSheet(codigo, data) {
+  const cleanInfo = cleanPartCode(codigo);
+  const sm = new SheetManager();
+  const success = sm.updateRecord("Inventario", "Código", cleanInfo.clean, data);
+  
+  if (success) {
+    return { success: true, message: "Cambios guardados" };
+  } else {
+    return { success: false, message: "Código no encontrado" };
+  }
+}
+
+// ========================================
+// 📧 EMAIL MANAGER ROBUSTO - INTEGRADO
+// ========================================
+
+class EmailManagerRobusto {
+  constructor(sheetManager) {
+    this.sm = sheetManager;
+    this.configSheet = this.sm.getOrCreateSheet("ConfiguracionEmails", 
+      ["Rol", "Email", "Nombre", "Activo", "TipoReporte", "FechaCreacion", "NodesVerificacion"]);
+    
+    this.auditSheet = this.sm.getOrCreateSheet("AuditoriaEmails", 
+      ["Timestamp", "TipoReporte", "EmailDestino", "Asunto", "Estado", "Intentos", "ProximoReintento", "Detalles", "IDReporte"]);
+    
+    this.crearConfiguracionPorDefecto();
+  }
+
+  crearConfiguracionPorDefecto() {
+    const datos = this.configSheet.getDataRange().getValues();
+    
+    if (datos.length === 1) {
+      const config = [
+        { rol: "Jefe Bodega", email: "jc@suz.com.pa", nombre: "Juan Carlos", tipoReporte: "DIARIO" },
+        { rol: "Gerencia", email: "carlos@jmcpanama.com", nombre: "Carlos", tipoReporte: "SEMANAL" },
+        { rol: "Admin", email: "mendozag05@gmail.com", nombre: "Administrador", tipoReporte: "TODOS" },
+        { rol: "Soporte", email: "soporte@suz.com.pa", nombre: "Soporte", tipoReporte: "ALERTAS" },
+        { rol: "Raúl", email: "raul@suz.com.pa", nombre: "Raúl", tipoReporte: "SEMANAL" }
+      ];
+
+      config.forEach(cfg => {
+        this.configSheet.appendRow([
+          cfg.rol,
+          cfg.email,
+          cfg.nombre,
+          true,
+          cfg.tipoReporte,
+          new Date().toLocaleString("es-PA"),
+          ""
+        ]);
+      });
+
+      console.log("✅ Configuración de emails creada");
+    }
+  }
+
+  obtenerDestinatariosPorTipo(tipoReporte) {
+    const datos = this.configSheet.getDataRange().getValues();
+    const destinatarios = [];
+
+    for (let i = 1; i < datos.length; i++) {
+      const activo = datos[i][3];
+      const tipo = datos[i][4];
+      const email = datos[i][1];
+
+      if (activo === true || activo === "TRUE" || activo === 1) {
+        if (tipo === "TODOS" || tipo === tipoReporte) {
+          if (this.validarEmail(email)) {
+            destinatarios.push({
+              email: email,
+              nombre: datos[i][2],
+              rol: datos[i][0]
+            });
+          }
+        }
+      }
+    }
+
+    return destinatarios;
+  }
+
+  obtenerTodosDestinatariosActivos() {
+    const datos = this.configSheet.getDataRange().getValues();
+    const destinatarios = [];
+
+    for (let i = 1; i < datos.length; i++) {
+      const activo = datos[i][3];
+      const email = datos[i][1];
+
+      if (activo === true || activo === "TRUE" || activo === 1) {
+        if (this.validarEmail(email)) {
+          destinatarios.push({
+            email: email,
+            nombre: datos[i][2],
+            rol: datos[i][0]
+          });
+        }
+      }
+    }
+
+    return destinatarios;
+  }
+
+  validarEmail(email) {
+    if (!email || typeof email !== "string") return false;
+    const regex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    return regex.test(email.trim());
+  }
+
+  registrarEnvio(tipoReporte, emailDestino, asunto, estado, detalles = "", idReporte = "") {
+    try {
+      const timestamp = new Date().toLocaleString("es-PA");
+      const intentos = estado === "FALLIDO" ? 1 : 0;
+      const proximoReintento = estado === "FALLIDO" ? new Date(Date.now() + 3600000).toLocaleString("es-PA") : "";
+
+      this.auditSheet.appendRow([
+        timestamp,
+        tipoReporte,
+        emailDestino,
+        asunto,
+        estado,
+        intentos,
+        proximoReintento,
+        detalles,
+        idReporte
+      ]);
+
+      console.log(`✅ Auditoría: ${emailDestino} - ${estado}`);
+      return true;
+    } catch (e) {
+      console.error("Error al registrar:", e);
+      return false;
+    }
+  }
+
+  construirHtmlReporte(titulo, reporte, contenidoExtra = "") {
+    const html = `
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="UTF-8">
+        <style>
+          * { margin: 0; padding: 0; box-sizing: border-box; }
+          body { font-family: 'Segoe UI', Arial; background: #f5f5f5; }
+          .container { max-width: 800px; margin: 0 auto; background: white; }
+          .header { background: linear-gradient(135deg, #1d66c3 0%, #155ab5 100%); color: white; padding: 30px; text-align: center; }
+          .content { padding: 30px; }
+          .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px; margin: 20px 0; }
+          .stat-card { background: #f9f9f9; border: 1px solid #e0e0e0; border-radius: 8px; padding: 15px; text-align: center; }
+          .stat-value { font-size: 28px; font-weight: bold; color: #1d66c3; }
+          table { width: 100%; border-collapse: collapse; margin-top: 20px; }
+          th { background: #e8f0f8; color: #1d66c3; padding: 12px; text-align: left; }
+          td { padding: 10px; border-bottom: 1px solid #e0e0e0; }
+          .footer { background: #f0f0f0; padding: 20px; text-align: center; font-size: 12px; }
+        </style>
+      </head>
+      <body>
+        <div class="container">
+          <div class="header">
+            <h1>${titulo}</h1>
+            <p>Generado: ${reporte.fechaGeneracion}</p>
+          </div>
+          <div class="content">
+            ${contenidoExtra}
+          </div>
+          <div class="footer">
+            <p>PartFinder SukiMotor - Sistema de Gestión de Almacén</p>
+            <p>© 2025 SZ Motor</p>
+          </div>
+        </div>
+      </body>
+      </html>
+    `;
+    return html;
+  }
+
+  enviarReporte(tipoReporte, reporte, titulo, htmlContenido) {
+    try {
+      const destinatarios = this.obtenerDestinatariosPorTipo(tipoReporte);
+      
+      if (destinatarios.length === 0) {
+        return { success: false, enviados: 0, fallidos: 0, mensaje: "Sin destinatarios" };
+      }
+
+      const asunto = `PartFinder - ${titulo}`;
+      const htmlFinal = this.construirHtmlReporte(titulo, reporte, htmlContenido);
+
+      let enviados = 0;
+      let fallidos = 0;
+
+      destinatarios.forEach(dest => {
+        try {
+          GmailApp.sendEmail(dest.email, asunto, "", { htmlBody: htmlFinal, name: "PartFinder" });
+          this.registrarEnvio(tipoReporte, dest.email, asunto, "EXITOSO", `Enviado a ${dest.nombre}`, reporte.id || "");
+          enviados++;
+        } catch (error) {
+          console.error(`Error: ${dest.email}`, error);
+          this.registrarEnvio(tipoReporte, dest.email, asunto, "FALLIDO", error.toString(), reporte.id || "");
+          fallidos++;
+        }
+      });
+
+      return { success: fallidos === 0, enviados, fallidos, total: destinatarios.length };
+    } catch (e) {
+      console.error("Error:", e);
+      return { success: false, error: e.toString() };
+    }
+  }
+
+  enviarAlertaIntrusos(ubicacion, codigoIntruso, usuario) {
+    try {
+      const destinatarios = this.obtenerTodosDestinatariosActivos();
+      const asunto = `🚨 ALERTA: Código Intruso - ${ubicacion}`;
+      
+      const html = `
+        <div style="background: #f8d7da; border-left: 4px solid #dc3545; padding: 15px;">
+          <h3 style="color: #dc3545;">⚠️ ALERTA DE SEGURIDAD</h3>
+          <table>
+            <tr><td><strong>Ubicación:</strong></td><td>${ubicacion}</td></tr>
+            <tr><td><strong>Código Intruso:</strong></td><td style="color: red; font-weight: bold;">${codigoIntruso}</td></tr>
+            <tr><td><strong>Usuario:</strong></td><td>${usuario}</td></tr>
+            <tr><td><strong>Hora:</strong></td><td>${new Date().toLocaleString("es-PA")}</td></tr>
+          </table>
+        </div>
+      `;
+
+      let enviados = 0;
+      destinatarios.forEach(dest => {
+        try {
+          GmailApp.sendEmail(dest.email, asunto, "", { htmlBody: html });
+          this.registrarEnvio("ALERTA_INTRUSO", dest.email, asunto, "EXITOSO", `Alerta enviada`);
+          enviados++;
+        } catch (e) {
+          this.registrarEnvio("ALERTA_INTRUSO", dest.email, asunto, "FALLIDO", e.toString());
+        }
+      });
+
+      return { success: true, enviados, total: destinatarios.length };
+    } catch (e) {
+      console.error("Error:", e);
+      return { success: false, error: e.toString() };
+    }
+  }
+
+  obtenerHistorialEnvios(dias = 7) {
+    try {
+      const datos = this.auditSheet.getDataRange().getValues();
+      const ahora = new Date();
+      const hace_N = new Date(ahora.getTime() - dias * 24 * 60 * 60 * 1000);
+
+      const historial = [];
+      for (let i = datos.length - 1; i >= 1; i--) {
+        const fecha = new Date(datos[i][0]);
+        if (fecha >= hace_N) {
+          historial.push({
+            timestamp: datos[i][0],
+            tipoReporte: datos[i][1],
+            emailDestino: datos[i][2],
+            asunto: datos[i][3],
+            estado: datos[i][4],
+            intentos: datos[i][5],
+            detalles: datos[i][7]
+          });
+        }
+      }
+      return historial;
+    } catch (e) {
+      return [];
+    }
+  }
+
+  obtenerEstadisticasEnvio(dias = 30) {
+    try {
+      const datos = this.auditSheet.getDataRange().getValues();
+      let exitosos = 0, fallidos = 0;
+      const porTipo = {}, porEmail = {};
+
+      for (let i = 1; i < datos.length; i++) {
+        const estado = datos[i][4];
+        const tipo = datos[i][1];
+        const email = datos[i][2];
+
+        if (estado === "EXITOSO") exitosos++;
+        if (estado === "FALLIDO") fallidos++;
+        porTipo[tipo] = (porTipo[tipo] || 0) + 1;
+        porEmail[email] = (porEmail[email] || 0) + 1;
+      }
+
+      const total = exitosos + fallidos;
+      const tasaExito = total > 0 ? ((exitosos / total) * 100).toFixed(2) : 0;
+
+      return { total, exitosos, fallidos, tasaExito: tasaExito + "%", porTipo, porEmail };
+    } catch (e) {
+      return null;
+    }
+  }
+}
+
+// ========================================
+// 🌐 FUNCIONES GLOBALES PARA FRONTEND
+// ========================================
+
+function testEnvioEmail() {
+  try {
+    const sm = new SheetManager();
+    const emr = new EmailManagerRobusto(sm);
+
+    const reportePrueba = {
+      id: `TEST-${Date.now()}`,
+      fechaGeneracion: new Date().toLocaleString("es-PA"),
+      fechaInicio: new Date(Date.now() - 24*60*60*1000).toLocaleString("es-PA"),
+      fechaFin: new Date().toLocaleString("es-PA"),
+      estadisticas: {
+        totalVerificaciones: 42,
+        porEstado: { normal: 35, dañado: 4, faltante: 2, excedente: 1 },
+        porUsuario: { "Juan": 20, "Maria": 22 }
+      }
+    };
+
+    const html = `<h3>Test Report</h3><p>Esto es un test del sistema.</p>`;
+    const resultado = emr.enviarReporte("DIARIO", reportePrueba, "Test Email", html);
+    
+    console.log("📊 Test Result:", resultado);
+    return resultado;
+  } catch (e) {
+    console.error("Error:", e);
+    return { success: false, error: e.toString() };
+  }
+}
+
+function obtenerHistorialEnviosGlobal(dias = 7) {
+  try {
+    const sm = new SheetManager();
+    const emr = new EmailManagerRobusto(sm);
+    return emr.obtenerHistorialEnvios(dias);
+  } catch (e) {
+    return [];
+  }
+}
+
+function obtenerEstadisticasEnvioGlobal(dias = 30) {
+  try {
+    const sm = new SheetManager();
+    const emr = new EmailManagerRobusto(sm);
+    return emr.obtenerEstadisticasEnvio(dias);
+  } catch (e) {
+    return null;
+  }
+}
+
+function obtenerDestinatariosGlobal() {
+  try {
+    const sm = new SheetManager();
+    const emr = new EmailManagerRobusto(sm);
+    return emr.obtenerTodosDestinatariosActivos();
+  } catch (e) {
+    return [];
+  }
+}
+
+// ========================================
+// 📱 FRONTEND HTML
+// ========================================
+
+function doGet(e) {
+  return HtmlService.createHtmlOutput(getHTML())
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
+    .addMetaTag("viewport", "width=device-width, initial-scale=1");
+}
+
+function getHTML() {
+  return HtmlService.createTemplateFromFile("index").evaluate().getContent();
+}
+
+// ========================================
+// 🚀 INICIALIZACIÓN
+// ========================================
+
+function onOpen() {
+  const sm = new SheetManager();
+  sm.initializeDatabase();
+  console.log("✅ PartFinder Backend - LISTO");
+}
+// ========================================
+// FUNCIONES DE REPORTES REALES
+// Copia ESTO al final de tu Code.gs
+// Para generar reportes con DATOS REALES
+// ========================================
+
+// ========================================
+// 1. GENERAR REPORTE DIARIO REAL
+// ========================================
+
+function generarReporteDiarioReal() {
+  try {
+    const sm = new SheetManager();
+    const emr = new EmailManagerRobusto(sm);
+    
+    // Obtener fecha de hoy
+    const hoy = new Date();
+    const fechaHoyString = hoy.toLocaleDateString("es-PA");
+    
+    // Traer datos de Auditorías de HOY
+    const auditSheet = sm.ss.getSheetByName("Auditorías");
+    if (!auditSheet) {
+      console.log("Hoja Auditorías no existe");
+      return { success: false, error: "Hoja Auditorías no existe" };
+    }
+    
+    const datosAudit = auditSheet.getDataRange().getValues();
+    
+    // Filtrar solo de HOY
+    const verificacionesHoy = [];
+    for (let i = 1; i < datosAudit.length; i++) {
+      const fecha = datosAudit[i][4]; // Columna Fecha
+      if (fecha && fecha.toString().includes(fechaHoyString)) {
+        verificacionesHoy.push({
+          codigo: datosAudit[i][1],
+          estado: datosAudit[i][2],
+          cantidad: datosAudit[i][3],
+          fecha: datosAudit[i][4],
+          usuario: datosAudit[i][5],
+          notas: datosAudit[i][6]
+        });
+      }
+    }
+    
+    // Contar por estado
+    const normal = verificacionesHoy.filter(v => v.estado === "Correcto" || v.estado === "Normal").length;
+    const dañado = verificacionesHoy.filter(v => v.estado === "Dañado" || v.estado === "Defectuoso").length;
+    const faltante = verificacionesHoy.filter(v => v.estado === "Faltante").length;
+    const excedente = verificacionesHoy.filter(v => v.estado === "Excedente").length;
+    
+    // Contar por usuario
+    const porUsuario = {};
+    verificacionesHoy.forEach(v => {
+      porUsuario[v.usuario] = (porUsuario[v.usuario] || 0) + 1;
+    });
+    
+    // Traer datos de Recepciones de HOY
+    const recSheet = sm.ss.getSheetByName("Recepciones");
+    const datosRec = recSheet ? recSheet.getDataRange().getValues() : [];
+    
+    const recepcionesHoy = [];
+    let unidadesRecibidas = 0;
+    const facturasUnicas = new Set();
+    
+    if (datosRec.length > 1) {
+      for (let i = 1; i < datosRec.length; i++) {
+        const fecha = datosRec[i][4];
+        if (fecha && fecha.toString().includes(fechaHoyString)) {
+          recepcionesHoy.push({
+            codigo: datosRec[i][1],
+            cantidad: parseInt(datosRec[i][2]) || 0,
+            factura: datosRec[i][3],
+            usuario: datosRec[i][5]
+          });
+          unidadesRecibidas += parseInt(datosRec[i][2]) || 0;
+          facturasUnicas.add(datosRec[i][3]);
+        }
+      }
+    }
+    
+    // Crear objeto de reporte
+    const reporte = {
+      id: `DIARIO-${Date.now()}`,
+      tipo: "Diario",
+      fechaGeneracion: new Date().toLocaleString("es-PA"),
+      fechaInicio: fechaHoyString,
+      fechaFin: fechaHoyString,
+      estadisticas: {
+        verificaciones: {
+          total: verificacionesHoy.length,
+          normal: normal,
+          dañado: dañado,
+          faltante: faltante,
+          excedente: excedente
+        },
+        recepciones: {
+          total: recepcionesHoy.length,
+          unidades: unidadesRecibidas,
+          facturas: facturasUnicas.size
+        },
+        porUsuario: porUsuario
+      }
+    };
+    
+    // Construir HTML del reporte
+    const htmlContenido = `
+      <h3>📊 REPORTE DIARIO - ${fechaHoyString}</h3>
+      
+      <h4 style="color: #1d66c3; margin-top: 20px;">✓ VERIFICACIONES</h4>
+      <table style="width: 100%; border-collapse: collapse;">
+        <tr style="background: #e8f0f8;">
+          <td style="padding: 10px; border: 1px solid #ddd;"><strong>Total</strong></td>
+          <td style="padding: 10px; border: 1px solid #ddd;"><strong>Normales</strong></td>
+          <td style="padding: 10px; border: 1px solid #ddd;"><strong>Dañados</strong></td>
+          <td style="padding: 10px; border: 1px solid #ddd;"><strong>Faltantes</strong></td>
+          <td style="padding: 10px; border: 1px solid #ddd;"><strong>Excedentes</strong></td>
+        </tr>
+        <tr>
+          <td style="padding: 10px; border: 1px solid #ddd;"><strong>${verificacionesHoy.length}</strong></td>
+          <td style="padding: 10px; border: 1px solid #ddd;">${normal}</td>
+          <td style="padding: 10px; border: 1px solid #ddd; color: #dc3545;"><strong>${dañado}</strong></td>
+          <td style="padding: 10px; border: 1px solid #ddd; color: #dc3545;"><strong>${faltante}</strong></td>
+          <td style="padding: 10px; border: 1px solid #ddd;">${excedente}</td>
+        </tr>
+      </table>
+      
+      <h4 style="color: #1d66c3; margin-top: 20px;">📦 RECEPCIONES</h4>
+      <table style="width: 100%; border-collapse: collapse;">
+        <tr style="background: #e8f0f8;">
+          <td style="padding: 10px; border: 1px solid #ddd;"><strong>Recepciones</strong></td>
+          <td style="padding: 10px; border: 1px solid #ddd;"><strong>Unidades</strong></td>
+          <td style="padding: 10px; border: 1px solid #ddd;"><strong>Facturas</strong></td>
+        </tr>
+        <tr>
+          <td style="padding: 10px; border: 1px solid #ddd;"><strong>${recepcionesHoy.length}</strong></td>
+          <td style="padding: 10px; border: 1px solid #ddd;">${unidadesRecibidas}</td>
+          <td style="padding: 10px; border: 1px solid #ddd;">${facturasUnicas.size}</td>
+        </tr>
+      </table>
+      
+      <h4 style="color: #1d66c3; margin-top: 20px;">👤 POR USUARIO</h4>
+      <table style="width: 100%; border-collapse: collapse;">
+        <tr style="background: #e8f0f8;">
+          <td style="padding: 10px; border: 1px solid #ddd;"><strong>Usuario</strong></td>
+          <td style="padding: 10px; border: 1px solid #ddd;"><strong>Verificaciones</strong></td>
+        </tr>
+        ${Object.entries(porUsuario).map(([usuario, count]) => `
+          <tr>
+            <td style="padding: 10px; border: 1px solid #ddd;">${usuario}</td>
+            <td style="padding: 10px; border: 1px solid #ddd;"><strong>${count}</strong></td>
+          </tr>
+        `).join('')}
+      </table>
+      
+      <p style="margin-top: 20px; font-size: 12px; color: #666;">
+        Reporte generado automáticamente a las 18:00<br>
+        ${verificacionesHoy.length > 0 ? `✓ ${verificacionesHoy.length} verificaciones realizadas hoy` : "Sin verificaciones hoy"}
+      </p>
+    `;
+    
+    // Enviar reporte
+    const resultado = emr.enviarReporte("DIARIO", reporte, "Reporte Diario", htmlContenido);
+    
+    console.log("✅ Reporte Diario enviado:", resultado);
+    return resultado;
+    
+  } catch (e) {
+    console.error("❌ Error en reporte diario:", e);
+    return { success: false, error: e.toString() };
+  }
+}
+
+// ========================================
+// 2. GENERAR REPORTE SEMANAL REAL
+// ========================================
+
+function generarReporteSemanalReal() {
+  try {
+    const sm = new SheetManager();
+    const emr = new EmailManagerRobusto(sm);
+    
+    // Calcular rango de la semana (lunes a domingo)
+    const hoy = new Date();
+    const primerDiaSemana = new Date(hoy);
+    primerDiaSemana.setDate(hoy.getDate() - hoy.getDay() + 1); // Lunes
+    
+    const ultimoDiaSemana = new Date(primerDiaSemana);
+    ultimoDiaSemana.setDate(primerDiaSemana.getDate() + 6); // Domingo
+    
+    const fechaInicio = primerDiaSemana.toLocaleDateString("es-PA");
+    const fechaFin = ultimoDiaSemana.toLocaleDateString("es-PA");
+    
+    // Traer datos de Auditorías de la SEMANA
+    const auditSheet = sm.ss.getSheetByName("Auditorías");
+    if (!auditSheet) {
+      return { success: false, error: "Hoja Auditorías no existe" };
+    }
+    
+    const datosAudit = auditSheet.getDataRange().getValues();
+    
+    const verificacionesSemana = [];
+    for (let i = 1; i < datosAudit.length; i++) {
+      const fecha = new Date(datosAudit[i][4]);
+      if (fecha >= primerDiaSemana && fecha <= ultimoDiaSemana) {
+        verificacionesSemana.push({
+          codigo: datosAudit[i][1],
+          estado: datosAudit[i][2],
+          cantidad: datosAudit[i][3],
+          fecha: datosAudit[i][4],
+          usuario: datosAudit[i][5],
+          notas: datosAudit[i][6]
+        });
+      }
+    }
+    
+    // Estadísticas
+    const normal = verificacionesSemana.filter(v => v.estado === "Correcto" || v.estado === "Normal").length;
+    const dañado = verificacionesSemana.filter(v => v.estado === "Dañado" || v.estado === "Defectuoso").length;
+    const faltante = verificacionesSemana.filter(v => v.estado === "Faltante").length;
+    
+    // Por usuario
+    const porUsuario = {};
+    verificacionesSemana.forEach(v => {
+      porUsuario[v.usuario] = (porUsuario[v.usuario] || 0) + 1;
+    });
+    
+    // Recepciones de la semana
+    const recSheet = sm.ss.getSheetByName("Recepciones");
+    let recepcionesSemana = 0;
+    let unidadesSemana = 0;
+    
+    if (recSheet) {
+      const datosRec = recSheet.getDataRange().getValues();
+      for (let i = 1; i < datosRec.length; i++) {
+        const fecha = new Date(datosRec[i][4]);
+        if (fecha >= primerDiaSemana && fecha <= ultimoDiaSemana) {
+          recepcionesSemana++;
+          unidadesSemana += parseInt(datosRec[i][2]) || 0;
+        }
+      }
+    }
+    
+    // Crear objeto de reporte
+    const reporte = {
+      id: `SEMANAL-${Date.now()}`,
+      tipo: "Semanal",
+      fechaGeneracion: new Date().toLocaleString("es-PA"),
+      fechaInicio: fechaInicio,
+      fechaFin: fechaFin,
+      estadisticas: {
+        verificaciones: {
+          total: verificacionesSemana.length,
+          normal: normal,
+          dañado: dañado,
+          faltante: faltante
+        },
+        recepciones: {
+          total: recepcionesSemana,
+          unidades: unidadesSemana
+        },
+        porUsuario: porUsuario
+      }
+    };
+    
+    // HTML del reporte
+    const htmlContenido = `
+      <h3>📊 REPORTE SEMANAL (${fechaInicio} a ${fechaFin})</h3>
+      
+      <h4 style="color: #1d66c3; margin-top: 20px;">✓ VERIFICACIONES DE LA SEMANA</h4>
+      <table style="width: 100%; border-collapse: collapse;">
+        <tr style="background: #e8f0f8;">
+          <td style="padding: 10px; border: 1px solid #ddd;"><strong>Total</strong></td>
+          <td style="padding: 10px; border: 1px solid #ddd;"><strong>Normales</strong></td>
+          <td style="padding: 10px; border: 1px solid #ddd;"><strong>Problemas</strong></td>
+          <td style="padding: 10px; border: 1px solid #ddd;"><strong>Tasa Éxito</strong></td>
+        </tr>
+        <tr>
+          <td style="padding: 10px; border: 1px solid #ddd;"><strong>${verificacionesSemana.length}</strong></td>
+          <td style="padding: 10px; border: 1px solid #ddd; color: #28a745;"><strong>${normal}</strong></td>
+          <td style="padding: 10px; border: 1px solid #ddd; color: #dc3545;"><strong>${dañado + faltante}</strong></td>
+          <td style="padding: 10px; border: 1px solid #ddd;"><strong>${verificacionesSemana.length > 0 ? ((normal / verificacionesSemana.length) * 100).toFixed(1) : 0}%</strong></td>
+        </tr>
+      </table>
+      
+      <h4 style="color: #1d66c3; margin-top: 20px;">📦 RECEPCIONES DE LA SEMANA</h4>
+      <table style="width: 100%; border-collapse: collapse;">
+        <tr style="background: #e8f0f8;">
+          <td style="padding: 10px; border: 1px solid #ddd;"><strong>Recepciones</strong></td>
+          <td style="padding: 10px; border: 1px solid #ddd;"><strong>Unidades</strong></td>
+        </tr>
+        <tr>
+          <td style="padding: 10px; border: 1px solid #ddd;"><strong>${recepcionesSemana}</strong></td>
+          <td style="padding: 10px; border: 1px solid #ddd;">${unidadesSemana}</td>
+        </tr>
+      </table>
+      
+      <h4 style="color: #1d66c3; margin-top: 20px;">👥 DESEMPEÑO POR USUARIO</h4>
+      <table style="width: 100%; border-collapse: collapse;">
+        <tr style="background: #e8f0f8;">
+          <td style="padding: 10px; border: 1px solid #ddd;"><strong>Usuario</strong></td>
+          <td style="padding: 10px; border: 1px solid #ddd;"><strong>Verificaciones</strong></td>
+          <td style="padding: 10px; border: 1px solid #ddd;"><strong>%</strong></td>
+        </tr>
+        ${Object.entries(porUsuario).map(([usuario, count]) => `
+          <tr>
+            <td style="padding: 10px; border: 1px solid #ddd;">${usuario}</td>
+            <td style="padding: 10px; border: 1px solid #ddd;"><strong>${count}</strong></td>
+            <td style="padding: 10px; border: 1px solid #ddd;">${((count / verificacionesSemana.length) * 100).toFixed(1)}%</td>
+          </tr>
+        `).join('')}
+      </table>
+      
+      <p style="margin-top: 20px; padding: 15px; background: #f0f8ff; border-radius: 5px; font-size: 12px;">
+        <strong>📌 Resumen:</strong> ${verificacionesSemana.length} verificaciones, ${recepcionesSemana} recepciones, ${unidadesSemana} unidades recibidas.
+      </p>
+    `;
+    
+    // Enviar reporte
+    const resultado = emr.enviarReporte("SEMANAL", reporte, "Reporte Semanal", htmlContenido);
+    
+    console.log("✅ Reporte Semanal enviado:", resultado);
+    return resultado;
+    
+  } catch (e) {
+    console.error("❌ Error en reporte semanal:", e);
+    return { success: false, error: e.toString() };
+  }
+}
+
+// ========================================
+// 3. FUNCIONES PARA TRIGGERS
+// ========================================
+
+function enviarReporteDiarioAutomatico() {
+  console.log("⏰ Ejecutando reporte diario automático...");
+  return generarReporteDiarioReal();
+}
+
+function enviarReporteSemanalAutomatico() {
+  console.log("⏰ Ejecutando reporte semanal automático...");
+  return generarReporteSemanalReal();
+}
+
+// ========================================
+// TEST: Ejecutar reportes reales manualmente
+// ========================================
+
+function testReporteDiario() {
+  console.log("🧪 TEST: Reporte Diario Real");
+  return generarReporteDiarioReal();
+}
+
+function testReporteSemanal() {
+  console.log("🧪 TEST: Reporte Semanal Real");
+  return generarReporteSemanalReal();
+}
+// ========================================
+// FUNCIONES PARA DASHBOARD CON DATOS REALES
+// Agrega ESTO al final de tu Code.gs
+// Para que el dashboard muestre datos correctos de la BD
+// ========================================
+
+// ========================================
+// 1. OBTENER DATOS REALES DEL DASHBOARD
+// ========================================
+
+function obtenerEstadisticasDashboardReal() {
+  try {
+    const sm = new SheetManager();
+    
+    // 1. TOTAL ARTÍCULOS (del Inventario)
+    const inventario = getCachedInventario();
+    const totalArticulos = inventario.length;
+    
+    // 2. UBICACIONES ÚNICAS (contar solo UbicacionesPrincipales únicas)
+    const ubicacionesUnicas = new Set();
+    inventario.forEach(item => {
+      // ✅ CORRECCIÓN: Validar que sea string antes de usar .trim()
+      const ubicacion = item['Ubicación Principal'];
+      if (ubicacion && typeof ubicacion === 'string' && ubicacion.trim() !== '') {
+        ubicacionesUnicas.add(ubicacion.toUpperCase());
+      }
+    });
+    const totalUbicacionesUnicas = ubicacionesUnicas.size;
+    
+    // 3. AUDITORÍAS DE HOY
+    const auditSheet = sm.ss.getSheetByName("Auditorías");
+    const datosAudit = auditSheet ? auditSheet.getDataRange().getValues() : [];
+    
+    const hoy = new Date().toLocaleDateString("es-PA");
+    let auditoriasHoy = 0;
+    let normalHoy = 0;
+    let dañadoHoy = 0;
+    let faltanteHoy = 0;
+    
+    for (let i = 1; i < datosAudit.length; i++) {
+      const fecha = datosAudit[i][4] ? datosAudit[i][4].toString() : "";
+      if (fecha.includes(hoy)) {
+        auditoriasHoy++;
+        const estado = datosAudit[i][2] ? datosAudit[i][2].toString().toLowerCase() : "";
+        
+        if (estado.includes("correcto") || estado.includes("normal")) normalHoy++;
+        else if (estado.includes("dañado") || estado.includes("defectuoso")) dañadoHoy++;
+        else if (estado.includes("faltante")) faltanteHoy++;
+      }
+    }
+    
+    const verificacionesHoy = auditoriasHoy;
+    const porcentajeVerificaciones = verificacionesHoy > 0 
+      ? ((normalHoy / verificacionesHoy) * 100).toFixed(1) 
+      : 0;
+    
+    // 4. RECEPCIONES DE HOY
+    const recSheet = sm.ss.getSheetByName("Recepciones");
+    const datosRec = recSheet ? recSheet.getDataRange().getValues() : [];
+    
+    let recepcionesHoy = 0;
+    for (let i = 1; i < datosRec.length; i++) {
+      const fecha = datosRec[i][4] ? datosRec[i][4].toString() : "";
+      if (fecha.includes(hoy)) {
+        recepcionesHoy++;
+      }
+    }
+    
+    const porcentajeRecepciones = recepcionesHoy > 0 ? 100 : 0;
+    
+    // 5. PROGRESO DE VERIFICACIONES (% de artículos verificados)
+    const articulosVerificados = new Set();
+    for (let i = 1; i < datosAudit.length; i++) {
+      const codigo = datosAudit[i][1];
+      if (codigo) articulosVerificados.add(codigo);
+    }
+    
+    const porcentajeArticulosVerificados = totalArticulos > 0
+      ? ((articulosVerificados.size / totalArticulos) * 100).toFixed(1)
+      : 0;
+    
+    return {
+      totalArticulos: totalArticulos,
+      ubicacionesUnicas: totalUbicacionesUnicas,
+      // ✅ CORRECCIÓN: Validar que sea string antes de usar .trim()
+      articulosUbicados: inventario.filter(i => {
+        const ubicacion = i['Ubicación Principal'];
+        return ubicacion && typeof ubicacion === 'string' && ubicacion.trim() !== '';
+      }).length,
+      articulosSinUbicacion: inventario.filter(i => {
+        const ubicacion = i['Ubicación Principal'];
+        return !ubicacion || typeof ubicacion !== 'string' || ubicacion.trim() === '';
+      }).length,
+      
+      verificacionesHoy: verificacionesHoy,
+      verificacionesNormales: normalHoy,
+      verificacionesDañadas: dañadoHoy,
+      verificacionesFaltantes: faltanteHoy,
+      porcentajeVerificacionesExitosas: porcentajeVerificaciones,
+      
+      recepcionesHoy: recepcionesHoy,
+      porcentajeRecepciones: porcentajeRecepciones,
+      
+      articulosVerificadosTotal: articulosVerificados.size,
+      porcentajeArticulosVerificados: porcentajeArticulosVerificados,
+      
+      progresoDiario: {
+        total: verificacionesHoy,
+        meta: Math.ceil(totalArticulos * 0.1), // 10% de los artículos como meta diaria
+        porcentaje: verificacionesHoy > 0 ? ((verificacionesHoy / Math.ceil(totalArticulos * 0.1)) * 100).toFixed(1) : 0
+      }
+    };
+    
+  } catch (e) {
+    console.error("Error obteniendo estadísticas:", e);
+    return {
+      error: e.toString(),
+      totalArticulos: 0,
+      ubicacionesUnicas: 0,
+      verificacionesHoy: 0,
+      recepcionesHoy: 0
+    };
+  }
+}
+
+// ========================================
+// 2. RENDIMIENTO DEL ALMACENISTA (Últimos 7 días)
+// ========================================
+
+function obtenerRendimientoAlmacenista7Dias(usuario = "TODOS") {
+  try {
+    const sm = new SheetManager();
+    const auditSheet = sm.ss.getSheetByName("Auditorías");
+    const datosAudit = auditSheet ? auditSheet.getDataRange().getValues() : [];
+    
+    const hace7dias = new Date();
+    hace7dias.setDate(hace7dias.getDate() - 7);
+    
+    const usuarios = {};
+    
+    for (let i = 1; i < datosAudit.length; i++) {
+      const fecha = new Date(datosAudit[i][4]);
+      const usuarioAudit = datosAudit[i][5];
+      const estado = datosAudit[i][2];
+      
+      if (fecha >= hace7dias && (usuario === "TODOS" || usuarioAudit === usuario)) {
+        if (!usuarios[usuarioAudit]) {
+          usuarios[usuarioAudit] = {
+            nombre: usuarioAudit,
+            total: 0,
+            normal: 0,
+            dañado: 0,
+            faltante: 0
+          };
+        }
+        
+        usuarios[usuarioAudit].total++;
+        
+        const estadoLower = estado.toString().toLowerCase();
+        if (estadoLower.includes("normal") || estadoLower.includes("correcto")) {
+          usuarios[usuarioAudit].normal++;
+        } else if (estadoLower.includes("dañado")) {
+          usuarios[usuarioAudit].dañado++;
+        } else if (estadoLower.includes("faltante")) {
+          usuarios[usuarioAudit].faltante++;
+        }
+      }
+    }
+    
+    // Convertir a array y ordenar por total (descendente)
+    const resultado = Object.values(usuarios)
+      .map(u => ({
+        ...u,
+        porcentajeExito: u.total > 0 ? ((u.normal / u.total) * 100).toFixed(1) : 0
+      }))
+      .sort((a, b) => b.total - a.total);
+    
+    return resultado;
+    
+  } catch (e) {
+    console.error("Error rendimiento:", e);
+    return [];
+  }
+}
+
+// ========================================
+// 3. ARTÍCULOS PENDIENTES DE VERIFICAR
+// ========================================
+
+function obtenerArticulosPendientes() {
+  try {
+    const sm = new SheetManager();
+    const inventario = getCachedInventario();
+    const auditSheet = sm.ss.getSheetByName("Auditorías");
+    const datosAudit = auditSheet ? auditSheet.getDataRange().getValues() : [];
+    
+    // Códigos ya verificados
+    const codigosVerificados = new Set();
+    for (let i = 1; i < datosAudit.length; i++) {
+      codigosVerificados.add(datosAudit[i][1]);
+    }
+    
+    // Códigos pendientes
+    const pendientes = inventario.filter(item => 
+      !codigosVerificados.has(item['Código'])
+    );
+    
+    return {
+      totalVerificados: codigosVerificados.size,
+      totalPendientes: pendientes.length,
+      porcentajePendiente: ((pendientes.length / inventario.length) * 100).toFixed(1),
+      items: pendientes.slice(0, 20) // Primeros 20
+    };
+    
+  } catch (e) {
+    console.error("Error pendientes:", e);
+    return { totalPendientes: 0, items: [] };
+  }
+}
+
+// ========================================
+// 4. PROBLEMAS ENCONTRADOS (últimos 7 días)
+// ========================================
+
+function obtenerProblemasEncontrados7Dias() {
+  try {
+    const sm = new SheetManager();
+    const auditSheet = sm.ss.getSheetByName("Auditorías");
+    const datosAudit = auditSheet ? auditSheet.getDataRange().getValues() : [];
+    
+    const hace7dias = new Date();
+    hace7dias.setDate(hace7dias.getDate() - 7);
+    
+    const problemas = [];
+    
+    for (let i = 1; i < datosAudit.length; i++) {
+      const fecha = new Date(datosAudit[i][4]);
+      const estado = datosAudit[i][2];
+      
+      if (fecha >= hace7dias) {
+        const estadoLower = estado.toString().toLowerCase();
+        if (estadoLower.includes("dañado") || estadoLower.includes("faltante") || estadoLower.includes("defectuoso")) {
+          problemas.push({
+            codigo: datosAudit[i][1],
+            estado: datosAudit[i][2],
+            fecha: datosAudit[i][4],
+            usuario: datosAudit[i][5],
+            notas: datosAudit[i][6]
+          });
+        }
+      }
+    }
+    
+    // Agrupar por tipo
+    const porTipo = {
+      dañado: 0,
+      faltante: 0,
+      defectuoso: 0
+    };
+    
+    problemas.forEach(p => {
+      const estado = p.estado.toString().toLowerCase();
+      if (estado.includes("dañado")) porTipo.dañado++;
+      if (estado.includes("faltante")) porTipo.faltante++;
+      if (estado.includes("defectuoso")) porTipo.defectuoso++;
+    });
+    
+    return {
+      totalProblemas: problemas.length,
+      porTipo: porTipo,
+      ultimos: problemas.slice(-10) // Últimos 10
+    };
+    
+  } catch (e) {
+    console.error("Error problemas:", e);
+    return { totalProblemas: 0, porTipo: {}, ultimos: [] };
+  }
+}
+
+// ========================================
+// TEST: Verificar todos los datos
+// ========================================
+
+function testDashboardDatos() {
+  console.log("🧪 TEST: Obteniendo datos del Dashboard");
+  
+  const stats = obtenerEstadisticasDashboardReal();
+  console.log("Estadísticas:", stats);
+  
+  const rendimiento = obtenerRendimientoAlmacenista7Dias();
+  console.log("Rendimiento 7 días:", rendimiento);
+  
+  const pendientes = obtenerArticulosPendientes();
+  console.log("Pendientes:", pendientes);
+  
+  const problemas = obtenerProblemasEncontrados7Dias();
+  console.log("Problemas:", problemas);
+  
+  return {
+    estadisticas: stats,
+    rendimiento: rendimiento,
+    pendientes: pendientes,
+    problemas: problemas
+  };
+}
+// ==================== VISUALIZADOR - COMPLETO FINAL CON PDF CORRECTO ====================
+// AMBAS FUNCIONES + PDF CON DELAY
+
+/**
+ * FUNCIÓN 1: Obtener datos del Visualizador
+ */
+function obtenerDatosVisualizador(fechaInicio, fechaFin, usuario = null) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    
+    if (!ss) {
+      return {
+        success: false,
+        message: 'Error: No se encontró el Spreadsheet'
+      };
+    }
+    
+    Logger.log('📊 Spreadsheet encontrado: ' + ss.getName());
+    
+    const inicio = new Date(fechaInicio);
+    const fin = new Date(fechaFin);
+    fin.setHours(23, 59, 59, 999);
+    
+    Logger.log('🔍 Buscando datos desde ' + fechaInicio + ' hasta ' + fechaFin);
+    
+    let estadisticas = {
+      verificaciones: 0,
+      recepciones: 0,
+      auditorias: 0,
+      precisiones: [],
+      operaciones: []
+    };
+    
+    // ========== VERIFICACIONES ==========
+    try {
+      const sheetVerif = ss.getSheetByName('VERIFICACIONES');
+      if (sheetVerif) {
+        const datosVerif = sheetVerif.getDataRange().getValues();
+        Logger.log('✓ Hoja VERIFICACIONES encontrada (' + datosVerif.length + ' filas)');
+        
+        for (let i = 1; i < datosVerif.length; i++) {
+          const fila = datosVerif[i];
+          if (!fila[0]) continue;
+          
+          const fecha = new Date(fila[0]);
+          
+          if (fecha >= inicio && fecha <= fin) {
+            if (!usuario || (fila[1] && fila[1].toString().includes(usuario))) {
+              estadisticas.verificaciones++;
+              if (fila[5]) estadisticas.precisiones.push(parseFloat(fila[5]));
+              
+              estadisticas.operaciones.push({
+                fecha: fecha.toLocaleDateString('es-ES'),
+                tipo: 'Verificación',
+                usuario: fila[1] || 'N/A',
+                codigo: fila[2] || 'N/A',
+                estado: fila[4] || 'Completado'
+              });
+            }
+          }
+        }
+      }
+    } catch (e) {
+      Logger.log('⚠️ No se encontró hoja VERIFICACIONES: ' + e);
+    }
+    
+    // ========== RECEPCIONES ==========
+    try {
+      const sheetRecep = ss.getSheetByName('RECEPCIONES');
+      if (sheetRecep) {
+        const datosRecep = sheetRecep.getDataRange().getValues();
+        Logger.log('✓ Hoja RECEPCIONES encontrada (' + datosRecep.length + ' filas)');
+        
+        for (let i = 1; i < datosRecep.length; i++) {
+          const fila = datosRecep[i];
+          if (!fila[0]) continue;
+          
+          const fecha = new Date(fila[0]);
+          
+          if (fecha >= inicio && fecha <= fin) {
+            if (!usuario || (fila[1] && fila[1].toString().includes(usuario))) {
+              estadisticas.recepciones++;
+              
+              estadisticas.operaciones.push({
+                fecha: fecha.toLocaleDateString('es-ES'),
+                tipo: 'Recepción',
+                usuario: fila[1] || 'N/A',
+                codigo: fila[2] || 'N/A',
+                estado: fila[4] || 'Completada'
+              });
+            }
+          }
+        }
+      }
+    } catch (e) {
+      Logger.log('⚠️ No se encontró hoja RECEPCIONES: ' + e);
+    }
+    
+    // ========== AUDITORÍAS ==========
+    try {
+      const sheetAudit = ss.getSheetByName('AUDITORIAS');
+      if (sheetAudit) {
+        const datosAudit = sheetAudit.getDataRange().getValues();
+        Logger.log('✓ Hoja AUDITORIAS encontrada (' + datosAudit.length + ' filas)');
+        
+        for (let i = 1; i < datosAudit.length; i++) {
+          const fila = datosAudit[i];
+          if (!fila[0]) continue;
+          
+          const fecha = new Date(fila[0]);
+          
+          if (fecha >= inicio && fecha <= fin) {
+            if (!usuario || (fila[1] && fila[1].toString().includes(usuario))) {
+              estadisticas.auditorias++;
+              
+              estadisticas.operaciones.push({
+                fecha: fecha.toLocaleDateString('es-ES'),
+                tipo: 'Auditoría',
+                usuario: fila[1] || 'N/A',
+                codigo: fila[2] || 'N/A',
+                estado: fila[4] || 'Reportada'
+              });
+            }
+          }
+        }
+      }
+    } catch (e) {
+      Logger.log('⚠️ No se encontró hoja AUDITORIAS: ' + e);
+    }
+    
+    // ========== CALCULAR PRECISIÓN ==========
+    const precisionPromedio = estadisticas.precisiones.length > 0 
+      ? (estadisticas.precisiones.reduce((a, b) => a + b, 0) / estadisticas.precisiones.length).toFixed(2)
+      : 0;
+    
+    // ========== ORDENAR OPERACIONES ==========
+    estadisticas.operaciones.sort((a, b) => {
+      return new Date(b.fecha) - new Date(a.fecha);
+    });
+    
+    Logger.log('✅ Resultados: ' + estadisticas.verificaciones + ' verificaciones, ' + 
+               estadisticas.recepciones + ' recepciones, ' + estadisticas.auditorias + ' auditorías');
+    
+    return {
+      success: true,
+      filtros: {
+        fechaInicio: fechaInicio,
+        fechaFin: fechaFin,
+        usuario: usuario || 'Todos'
+      },
+      estadisticas: {
+        verificaciones: estadisticas.verificaciones,
+        recepciones: estadisticas.recepciones,
+        auditorias: estadisticas.auditorias,
+        precisionPromedio: precisionPromedio + '%'
+      },
+      operaciones: estadisticas.operaciones
+    };
+    
+  } catch (error) {
+    Logger.log('❌ Error en obtenerDatosVisualizador: ' + error);
+    return {
+      success: false,
+      message: 'Error: ' + error.toString()
+    };
+  }
+}
+
+/**
+ * FUNCIÓN 2: Generar PDF CORRECTO con delay
+ */
+function generarReporteVisualizadorPDF(fechaInicio, fechaFin, usuario = null) {
+  try {
+    Logger.log('🧪 Iniciando generación de PDF...');
+    
+    // 1. Obtener datos
+    const datos = obtenerDatosVisualizador(fechaInicio, fechaFin, usuario);
+    
+    if (!datos.success) {
+      Logger.log('❌ Error obteniendo datos: ' + datos.message);
+      return datos;
+    }
+    
+    // 2. Crear documento
+    const nombreDoc = 'TEMP_Reporte_' + fechaInicio + '_' + fechaFin + '_' + Date.now();
+    const doc = DocumentApp.create(nombreDoc);
+    const body = doc.getBody();
+    
+    Logger.log('📄 Documento creado: ' + nombreDoc);
+    
+    body.setMarginTop(18);
+    body.setMarginBottom(18);
+    body.setMarginLeft(18);
+    body.setMarginRight(18);
+    
+    // ========== ENCABEZADO ==========
+    const titulo = body.appendParagraph('REPORTE DE OPERACIONES');
+    titulo.setHeading(DocumentApp.ParagraphHeading.HEADING1);
+    titulo.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+    titulo.setBold(true);
+    titulo.setFontSize(24);
+    
+    const subtitulo = body.appendParagraph('Visualizador - Reportes y Tendencias');
+    subtitulo.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+    subtitulo.setItalic(true);
+    subtitulo.setFontSize(14);
+    
+    const fechaReporte = body.appendParagraph('Generado: ' + new Date().toLocaleString('es-ES'));
+    fechaReporte.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+    fechaReporte.setFontSize(10);
+    
+    body.appendParagraph('___________________________________________________________________________');
+    
+    // ========== SECCIÓN 1: FILTROS ==========
+    body.appendParagraph('');
+    const seccion1 = body.appendParagraph('📋 FILTROS APLICADOS');
+    seccion1.setHeading(DocumentApp.ParagraphHeading.HEADING2);
+    seccion1.setFontSize(14);
+    seccion1.setBold(true);
+    
+    body.appendParagraph('Fecha Inicio: ' + datos.filtros.fechaInicio).setFontSize(11);
+    body.appendParagraph('Fecha Fin: ' + datos.filtros.fechaFin).setFontSize(11);
+    body.appendParagraph('Usuario: ' + datos.filtros.usuario).setFontSize(11);
+    
+    // ========== SECCIÓN 2: ESTADÍSTICAS ==========
+    body.appendParagraph('');
+    const seccion2 = body.appendParagraph('📊 ESTADÍSTICAS GENERALES');
+    seccion2.setHeading(DocumentApp.ParagraphHeading.HEADING2);
+    seccion2.setFontSize(14);
+    seccion2.setBold(true);
+    
+    const tablaStatsData = [
+      ['Métrica', 'Cantidad'],
+      ['Verificaciones', datos.estadisticas.verificaciones.toString()],
+      ['Recepciones', datos.estadisticas.recepciones.toString()],
+      ['Auditorías', datos.estadisticas.auditorias.toString()],
+      ['Precisión Promedio', datos.estadisticas.precisionPromedio]
+    ];
+    
+    const tablaStats = body.appendTable(tablaStatsData);
+    
+    try {
+      const cellsHeader = [tablaStats.getCell(0, 0), tablaStats.getCell(0, 1)];
+      cellsHeader.forEach(cell => {
+        cell.setBackgroundColor('#1a73e8');
+        const paragraph = cell.getChild(0);
+        if (paragraph.getType() == DocumentApp.ElementType.PARAGRAPH) {
+          paragraph.setBold(true);
+          paragraph.setFontSize(11);
+          paragraph.getRangeElement().getElement().asText().setForegroundColor('#ffffff');
+        }
+      });
+    } catch (e) {
+      Logger.log('⚠️ Advertencia formateando tabla: ' + e);
+    }
+    
+    tablaStats.setBorderColor('#cccccc');
+    
+    // ========== SECCIÓN 3: RESUMEN ==========
+    body.appendParagraph('');
+    const seccion3 = body.appendParagraph('📈 RESUMEN');
+    seccion3.setHeading(DocumentApp.ParagraphHeading.HEADING2);
+    seccion3.setFontSize(14);
+    seccion3.setBold(true);
+    
+    const totalOps = datos.estadisticas.verificaciones + 
+                     datos.estadisticas.recepciones + 
+                     datos.estadisticas.auditorias;
+    
+    body.appendParagraph('Total de Operaciones: ' + totalOps).setFontSize(11);
+    body.appendParagraph('Período: ' + datos.filtros.fechaInicio + ' a ' + datos.filtros.fechaFin).setFontSize(11);
+    
+    // ========== SECCIÓN 4: DETALLE ==========
+    body.appendParagraph('');
+    const seccion4 = body.appendParagraph('📝 DETALLE DE OPERACIONES');
+    seccion4.setHeading(DocumentApp.ParagraphHeading.HEADING2);
+    seccion4.setFontSize(14);
+    seccion4.setBold(true);
+    
+    if (datos.operaciones && datos.operaciones.length > 0) {
+      Logger.log('📊 Agregando ' + datos.operaciones.length + ' operaciones al PDF');
+      
+      const tablaHeader = [['Fecha', 'Tipo', 'Usuario', 'Código', 'Estado']];
+      const tablaOps = datos.operaciones.map(op => [
+        op.fecha || 'N/A',
+        op.tipo || 'N/A',
+        op.usuario || 'N/A',
+        op.codigo || 'N/A',
+        op.estado || 'N/A'
+      ]);
+      
+      const tablaCombinada = [...tablaHeader, ...tablaOps];
+      const tablaDetalle = body.appendTable(tablaCombinada);
+      
+      try {
+        const headerCells = [
+          tablaDetalle.getCell(0, 0),
+          tablaDetalle.getCell(0, 1),
+          tablaDetalle.getCell(0, 2),
+          tablaDetalle.getCell(0, 3),
+          tablaDetalle.getCell(0, 4)
+        ];
+        
+        headerCells.forEach(cell => {
+          cell.setBackgroundColor('#1a73e8');
+          const paragraph = cell.getChild(0);
+          if (paragraph.getType() == DocumentApp.ElementType.PARAGRAPH) {
+            paragraph.setBold(true);
+            paragraph.setFontSize(10);
+            paragraph.getRangeElement().getElement().asText().setForegroundColor('#ffffff');
+          }
+        });
+      } catch (e) {
+        Logger.log('⚠️ Advertencia formateando tabla detalle: ' + e);
+      }
+      
+      tablaDetalle.setBorderColor('#cccccc');
+    } else {
+      const parrafo = body.appendParagraph('Sin operaciones en el período seleccionado.');
+      parrafo.setFontSize(11);
+      parrafo.setItalic(true);
+      Logger.log('⚠️ Sin operaciones para mostrar');
+    }
+    
+    // ========== PIE ==========
+    body.appendParagraph('');
+    body.appendParagraph('___________________________________________________________________________');
+    
+    const pie = body.appendParagraph('Sistema de Inventario - Módulo Visualizador');
+    pie.setItalic(true);
+    pie.setFontSize(9);
+    pie.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+    
+    const pieDetalle = body.appendParagraph('Reporte generado automáticamente el ' + new Date().toLocaleString('es-ES'));
+    pieDetalle.setItalic(true);
+    pieDetalle.setFontSize(9);
+    pieDetalle.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+    
+    // ========== GUARDAR DOCUMENTO ==========
+    Logger.log('💾 Guardando documento...');
+    doc.saveAndClose();
+    Logger.log('✅ Documento guardado y cerrado');
+    
+    // ========== ESPERAR A QUE SE GUARDE ==========
+    Logger.log('⏳ Esperando a que se guarde en Drive...');
+    Utilities.sleep(2000);
+    Logger.log('✅ Tiempo de espera completado');
+    
+    // ========== CONVERTIR A PDF ==========
+    Logger.log('📄 Obteniendo archivo para convertir a PDF...');
+    
+    const docId = doc.getId();
+    const docFile = DriveApp.getFileById(docId);
+    
+    Logger.log('📄 Archivo obtenido, convirtiendo a PDF...');
+    const pdfBlob = docFile.getAs('application/pdf');
+    Logger.log('✅ Convertido a PDF blob');
+    
+    // Nombre FINAL
+    const nombrePDF = 'Reporte_Visualizador_' + fechaInicio + '_a_' + fechaFin + '.pdf';
+    pdfBlob.setName(nombrePDF);
+    Logger.log('📝 Nombre PDF: ' + nombrePDF);
+    
+    // ========== GUARDAR PDF EN DRIVE ==========
+    Logger.log('📤 Guardando PDF en Drive...');
+    
+    let urlDescarga = null;
+    let archivoGuardado = null;
+    
+    try {
+      if (CONFIG && CONFIG.BACKUP_FOLDER_ID) {
+        try {
+          const backupFolder = DriveApp.getFolderById(CONFIG.BACKUP_FOLDER_ID);
+          archivoGuardado = backupFolder.createFile(pdfBlob);
+          urlDescarga = archivoGuardado.getUrl();
+          Logger.log('✅ PDF guardado en carpeta de backups');
+        } catch (e) {
+          Logger.log('⚠️ No se pudo guardar en carpeta, usando raíz');
+          archivoGuardado = DriveApp.getRootFolder().createFile(pdfBlob);
+          urlDescarga = archivoGuardado.getUrl();
+          Logger.log('✅ PDF guardado en raíz de Drive');
+        }
+      } else {
+        archivoGuardado = DriveApp.getRootFolder().createFile(pdfBlob);
+        urlDescarga = archivoGuardado.getUrl();
+        Logger.log('✅ PDF guardado en raíz de Drive');
+      }
+    } catch (e) {
+      Logger.log('❌ Error guardando: ' + e);
+      archivoGuardado = DriveApp.getRootFolder().createFile(pdfBlob);
+      urlDescarga = archivoGuardado.getUrl();
+    }
+    
+    // ========== ELIMINAR DOCUMENTO TEMPORAL ==========
+    Logger.log('🗑️ Eliminando documento temporal...');
+    try {
+      docFile.setTrashed(true);
+      Logger.log('✅ Documento temporal eliminado');
+    } catch (e) {
+      Logger.log('⚠️ No se pudo eliminar documento temporal: ' + e);
+    }
+    
+    Logger.log('✅ PDF completado: ' + nombrePDF);
+    Logger.log('🔗 URL: ' + urlDescarga);
+    Logger.log('📊 mimeType: application/pdf');
+    
+    return {
+      success: true,
+      message: 'Reporte PDF generado exitosamente',
+      fileName: nombrePDF,
+      url: urlDescarga,
+      mimeType: 'application/pdf',
+      estadisticas: datos.estadisticas
+    };
+    
+  } catch (error) {
+    Logger.log('❌ Error generando PDF: ' + error.toString());
+    Logger.log('Stack: ' + error.stack);
+    return {
+      success: false,
+      message: 'Error: ' + error.toString()
+    };
+  }
+}
+
+/**
+ * TESTS
+ */
+function testVisualizador() {
+  Logger.log('🧪 TEST: Obtener datos Visualizador');
+  
+  const hoy = new Date();
+  const hace30Dias = new Date(hoy.getTime() - 30 * 24 * 60 * 60 * 1000);
+  
+  const fechaInicio = hace30Dias.toISOString().split('T')[0];
+  const fechaFin = hoy.toISOString().split('T')[0];
+  
+  Logger.log('Buscando datos desde ' + fechaInicio + ' hasta ' + fechaFin);
+  
+  const datos = obtenerDatosVisualizador(fechaInicio, fechaFin);
+  Logger.log('✅ Resultados:');
+  Logger.log(JSON.stringify(datos, null, 2));
+}
+
+function testGenerarReporteVisualizador() {
+  Logger.log('🧪 TEST: Generar PDF Visualizador');
+  
+  const hoy = new Date();
+  const hace30Dias = new Date(hoy.getTime() - 30 * 24 * 60 * 60 * 1000);
+  
+  const fechaInicio = hace30Dias.toISOString().split('T')[0];
+  const fechaFin = hoy.toISOString().split('T')[0];
+  
+  const resultado = generarReporteVisualizadorPDF(fechaInicio, fechaFin);
+  Logger.log('✅ Resultado:');
+  Logger.log(JSON.stringify(resultado, null, 2));
+}
+// ========================================
+// 👤 CREAR NUEVO USUARIO GLOBAL
+// ========================================
+
+/**
+ * Crear nuevo usuario desde el Panel Admin
+ * @param {string} email - Email del usuario
+ * @param {string} pin - PIN de 4 dígitos
+ * @param {string} rol - Rol del usuario (Admin, JefeBodega, Almacenista, Visualizador)
+ * @returns {Object} Resultado de la operación
+ */
+function crearNuevoUsuarioGlobal(email, pin, rol) {
+  try {
+    Logger.log('👤 Creando nuevo usuario: ' + email);
+    
+    // 1️⃣ VALIDACIONES INICIALES
+    if (!email || !pin || !rol) {
+      return {
+        success: false,
+        message: 'Error: Email, PIN y Rol son requeridos'
+      };
+    }
+    
+    // Validar email
+    if (!email.includes('@')) {
+      return {
+        success: false,
+        message: 'Error: Email inválido'
+      };
+    }
+    
+    // Validar PIN
+    if (!/^\d{4}$/.test(pin)) {
+      return {
+        success: false,
+        message: 'Error: PIN debe ser 4 dígitos'
+      };
+    }
+    
+    // Validar rol
+    const rolesValidos = ['Admin', 'JefeBodega', 'Almacenista', 'Visualizador'];
+    if (!rolesValidos.includes(rol)) {
+      return {
+        success: false,
+        message: 'Error: Rol no válido'
+      };
+    }
+    
+    // 2️⃣ OBTENER HOJA DE USUARIOS
+    const sm = new SheetManager();
+    const usuariosSheet = sm.getOrCreateSheet('Usuarios');
+    const datos = usuariosSheet.getDataRange().getValues();
+    const headers = datos[0];
+    
+    // 3️⃣ VERIFICAR QUE EMAIL NO EXISTA
+    for (let i = 1; i < datos.length; i++) {
+      if (datos[i][0] && datos[i][0].toString().toLowerCase() === email.toLowerCase()) {
+        return {
+          success: false,
+          message: 'Error: Este email ya existe en el sistema'
+        };
+      }
+    }
+    
+    // 4️⃣ GENERAR HASH Y SALT PARA PIN
+    const { hash, salt } = hashPIN(pin);
+    
+    // 5️⃣ GENERAR PERMISOS SEGÚN ROL
+    let permisos = {};
+    
+    if (rol === 'Admin') {
+      permisos = {
+        buscar: true,
+        ubicaciones: true,
+        verificar: true,
+        recepcion: true,
+        auditoria: true,
+        editar: true,
+        dashboard: true,
+        admin: true,
+        crearUsuarios: true
+      };
+    } else if (rol === 'JefeBodega') {
+      permisos = {
+        buscar: true,
+        ubicaciones: true,
+        verificar: true,
+        recepcion: true,
+        auditoria: true,
+        editar: true,
+        dashboard: true,
+        admin: false,
+        crearUsuarios: false
+      };
+    } else if (rol === 'Almacenista') {
+      permisos = {
+        buscar: true,
+        ubicaciones: true,
+        verificar: true,
+        recepcion: true,
+        auditoria: false,
+        editar: false,
+        dashboard: false,
+        admin: false,
+        crearUsuarios: false
+      };
+    } else if (rol === 'Visualizador') {
+      permisos = {
+        buscar: false,
+        ubicaciones: false,
+        verificar: false,
+        recepcion: false,
+        auditoria: false,
+        editar: false,
+        dashboard: true,
+        admin: false,
+        crearUsuarios: false
+      };
+    }
+    
+    // 6️⃣ CREAR FILA DEL NUEVO USUARIO
+    const fechaCreacion = new Date().toLocaleString('es-PA');
+    
+    const nuevoUsuario = [
+      email,              // [0] Email
+      pin,                // [1] PIN (visible solo para administrador)
+      hash,               // [2] Hash
+      salt,               // [3] Salt
+      rol,                // [4] Rol
+      JSON.stringify(permisos), // [5] Permisos
+      true,               // [6] Activo
+      fechaCreacion,      // [7] FechaCreacion
+      ''                  // [8] UltimoAcceso
+    ];
+    
+    // 7️⃣ AGREGAR A LA HOJA
+    usuariosSheet.appendRow(nuevoUsuario);
+    Logger.log('✅ Usuario creado: ' + email);
+    
+    // 8️⃣ LIMPIAR CACHE
+    clearCacheInventario();
+    
+    // 9️⃣ ENVIAR EMAIL DE CONFIRMACIÓN (Opcional)
+    try {
+      enviarEmailCreacionUsuario(email, pin, rol);
+      Logger.log('📧 Email de confirmación enviado');
+    } catch (e) {
+      Logger.log('⚠️ No se pudo enviar email: ' + e);
+    }
+    
+    return {
+      success: true,
+      message: 'Usuario creado exitosamente',
+      usuario: {
+        email: email,
+        rol: rol,
+        fechaCreacion: fechaCreacion,
+        activo: true
+      }
+    };
+    
+  } catch (error) {
+    Logger.log('❌ Error creando usuario: ' + error.toString());
+    return {
+      success: false,
+      message: 'Error: ' + error.toString()
+    };
+  }
+}
+
+/**
+ * Enviar email al nuevo usuario
+ */
+function enviarEmailCreacionUsuario(email, pin, rol) {
+  try {
+    const asunto = 'Cuenta creada en PartFinder - SUKIMOTOR';
+    
+    const cuerpo = `
+Hola,
+
+Tu cuenta ha sido creada exitosamente en el sistema PartFinder - SUKIMOTOR
+
+Detalles de acceso:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Email: ${email}
+PIN: ${pin}
+Rol: ${rol}
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+⚠️ Importante:
+- Mantén tu PIN en secreto
+- No compartas estos datos por email
+- Si no creaste esta cuenta, contacta al administrador
+
+Acceder al sistema: [URL de tu aplicación]
+
+Saludos,
+Sistema PartFinder
+    `;
+    
+    GmailApp.sendEmail(
+      email,
+      asunto,
+      cuerpo,
+      {
+        from: SESSION.user.email
+      }
+    );
+    
+    return true;
+  } catch (e) {
+    Logger.log('Email error: ' + e);
+    return false;
+  }
+}
+
+/**
+ * Obtener lista de usuarios (para admin)
+ */
+function obtenerListaUsuarios() {
+  try {
+    const sm = new SheetManager();
+    const usuariosSheet = sm.getOrCreateSheet('Usuarios');
+    const datos = usuariosSheet.getDataRange().getValues();
+    const headers = datos[0];
+    
+    const usuarios = [];
+    for (let i = 1; i < datos.length; i++) {
+      const fila = datos[i];
+      usuarios.push({
+        email: fila[0] || '',
+        rol: fila[4] || '',
+        activo: fila[6] || false,
+        fechaCreacion: fila[7] || '',
+        ultimoAcceso: fila[8] || ''
+      });
+    }
+    
+    return {
+      success: true,
+      usuarios: usuarios
+    };
+  } catch (error) {
+    Logger.log('Error obteniendo usuarios: ' + error);
+    return {
+      success: false,
+      message: 'Error: ' + error.toString()
+    };
+  }
+}
+
+/**
+ * Eliminar usuario
+ */
+function eliminarUsuario(email) {
+  try {
+    Logger.log('🗑️ Eliminando usuario: ' + email);
+    
+    const sm = new SheetManager();
+    const usuariosSheet = sm.getOrCreateSheet('Usuarios');
+    const datos = usuariosSheet.getDataRange().getValues();
+    
+    for (let i = 1; i < datos.length; i++) {
+      if (datos[i][0] && datos[i][0].toString().toLowerCase() === email.toLowerCase()) {
+        usuariosSheet.deleteRow(i + 1);
+        Logger.log('✅ Usuario eliminado');
+        clearCacheInventario();
+        return {
+          success: true,
+          message: 'Usuario eliminado exitosamente'
+        };
+      }
+    }
+    
+    return {
+      success: false,
+      message: 'Usuario no encontrado'
+    };
+  } catch (error) {
+    Logger.log('Error eliminando usuario: ' + error);
+    return {
+      success: false,
+      message: 'Error: ' + error.toString()
+    };
+  }
+}
+
+/**
+ * Cambiar estado de usuario (Activo/Inactivo)
+ */
+function cambiarEstadoUsuario(email, activo) {
+  try {
+    Logger.log('🔄 Cambiando estado de usuario: ' + email);
+    
+    const sm = new SheetManager();
+    const usuariosSheet = sm.getOrCreateSheet('Usuarios');
+    const datos = usuariosSheet.getDataRange().getValues();
+    
+    for (let i = 1; i < datos.length; i++) {
+      if (datos[i][0] && datos[i][0].toString().toLowerCase() === email.toLowerCase()) {
+        usuariosSheet.getRange(i + 1, 7).setValue(activo); // Columna 7 = Activo
+        Logger.log('✅ Estado actualizado');
+        clearCacheInventario();
+        return {
+          success: true,
+          message: 'Estado actualizado exitosamente'
+        };
+      }
+    }
+    
+    return {
+      success: false,
+      message: 'Usuario no encontrado'
+    };
+  } catch (error) {
+    Logger.log('Error: ' + error);
+    return {
+      success: false,
+      message: 'Error: ' + error.toString()
+    };
+  }
+}
+
+/**
+ * Test para crear usuario
+ */
+function testCrearUsuario() {
+  Logger.log('🧪 TEST: Crear usuario');
+  
+  const resultado = crearNuevoUsuarioGlobal(
+    'test@suz.com.pa',
+    '5678',
+    'Almacenista'
+  );
+  
+  Logger.log('✅ Resultado:');
+  Logger.log(JSON.stringify(resultado, null, 2));
+}
+// ========================================
+// AGREGAR ESTO AL FINAL DE TU BACKEND.gs
+// (Solo 5 funciones que faltan)
+// ========================================
+
+/**
+ * WRAPPER: obtenerTodosUsuariosGlobal()
+ * El Frontend llama esto, pero el Backend tiene obtenerListaUsuarios()
+ */
+function obtenerTodosUsuariosGlobal() {
+  const resultado = obtenerListaUsuarios();
+  if (resultado.success) {
+    return resultado.usuarios;
+  }
+  return [];
+}
+
+/**
+ * WRAPPER: editarPermisosUsuarioGlobal(email, permisos)
+ * Actualiza permisos de un usuario
+ */
+function editarPermisosUsuarioGlobal(email, permisos) {
+  try {
+    const sm = new SheetManager();
+    const usuariosSheet = sm.getOrCreateSheet('Usuarios');
+    const datos = usuariosSheet.getDataRange().getValues();
+    
+    // Buscar usuario
+    for (let i = 1; i < datos.length; i++) {
+      if (datos[i][0] && datos[i][0].toString().toLowerCase() === email.toLowerCase()) {
+        const permisosJSON = typeof permisos === 'string' ? permisos : JSON.stringify(permisos);
+        usuariosSheet.getRange(i + 1, 6).setValue(permisosJSON); // Columna F
+        
+        Logger.log('✅ Permisos actualizados: ' + email);
+        clearCacheInventario();
+        
+        return {
+          success: true,
+          message: 'Permisos actualizados correctamente'
+        };
+      }
+    }
+    
+    return {
+      success: false,
+      message: 'Usuario no encontrado'
+    };
+  } catch (error) {
+    Logger.log('❌ Error: ' + error);
+    return {
+      success: false,
+      message: 'Error: ' + error.toString()
+    };
+  }
+}
+
+/**
+ * WRAPPER: activarDesactivarUsuarioGlobal(email, estado)
+ * Activa o desactiva un usuario
+ */
+function activarDesactivarUsuarioGlobal(email, estado) {
+  return cambiarEstadoUsuario(email, estado);
+}
+
+/**
+ * NUEVA: generarReporteVerificacionesGlobal(fechaInicio, fechaFin)
+ * Genera reporte de verificaciones
+ */
+function generarReporteVerificacionesGlobal(fechaInicio, fechaFin) {
+  try {
+    const sm = new SheetManager();
+    const auditoriasSheet = sm.getOrCreateSheet('Auditorías');
+    const datos = auditoriasSheet.getDataRange().getValues();
+    
+    const inicio = new Date(fechaInicio);
+    const fin = new Date(fechaFin);
+    
+    const verificaciones = [];
+    
+    for (let i = 1; i < datos.length; i++) {
+      const fechaStr = datos[i][0];
+      if (fechaStr) {
+        const fecha = new Date(fechaStr);
+        if (fecha >= inicio && fecha <= fin && datos[i][2] === 'Verificación') {
+          verificaciones.push({
+            fecha: datos[i][0],
+            codigo: datos[i][1],
+            cantidad: datos[i][3],
+            usuario: datos[i][5],
+            notas: datos[i][6]
+          });
+        }
+      }
+    }
+    
+    Logger.log('✅ Reporte generado: ' + verificaciones.length + ' registros');
+    
+    return {
+      success: true,
+      message: 'Reporte generado exitosamente',
+      cantidad: verificaciones.length,
+      registros: verificaciones
+    };
+  } catch (error) {
+    Logger.log('❌ Error: ' + error);
+    return {
+      success: false,
+      message: 'Error: ' + error.toString()
+    };
+  }
+}
+
+/**
+ * NUEVA: obtenerLogsGlobal(usuario, limite)
+ * Obtiene logs del sistema
+ */
+function obtenerLogsGlobal(usuario = 'TODOS', limite = 50) {
+  try {
+    const sm = new SheetManager();
+    const logsSheet = sm.getOrCreateSheet('Logs');
+    const datos = logsSheet.getDataRange().getValues();
+    
+    const logs = [];
+    
+    for (let i = datos.length - 1; i >= 1 && logs.length < limite; i--) {
+      const fila = datos[i];
+      
+      if (usuario !== 'TODOS' && fila[1] !== usuario) {
+        continue;
+      }
+      
+      logs.push({
+        timestamp: fila[0] || '',
+        usuario: fila[1] || 'SISTEMA',
+        accion: fila[2] || '',
+        detalles: fila[3] || '',
+        estado: fila[4] || 'SUCCESS',
+        modulo: extraerModuloLog(fila[2])
+      });
+    }
+    
+    Logger.log('✅ Logs obtenidos: ' + logs.length);
+    return logs;
+  } catch (error) {
+    Logger.log('❌ Error: ' + error);
+    return [];
+  }
+}
+
+/**
+ * HELPER: extraerModuloLog(accion)
+ * Extrae el módulo de una acción
+ */
+function extraerModuloLog(accion) {
+  const modulos = {
+    'CREAR_USUARIO': 'ADMIN',
+    'EDITAR_PERMISOS': 'ADMIN',
+    'CAMBIAR_ESTADO': 'ADMIN',
+    'BUSCAR': 'INVENTARIO',
+    'VERIFICAR': 'AUDITORÍA',
+    'RECEPCIÓN': 'RECEPCIONES',
+    'AUDITORIA': 'AUDITORÍA'
+  };
+  
+  return modulos[accion] || 'GENERAL';
+}
+
+/**
+ * HELPER: registrarLog(modulo, accion, usuario, detalles, estado)
+ * Registra una acción en logs
+ */
+function registrarLog(modulo, accion, usuario, detalles, estado = 'SUCCESS') {
+  try {
+    const sm = new SheetManager();
+    const logsSheet = sm.getOrCreateSheet('Logs', ['Timestamp', 'Usuario', 'Acción', 'Detalles', 'Estado']);
+    
+    const timestamp = new Date().toLocaleString('es-PA');
+    logsSheet.appendRow([timestamp, usuario, accion, detalles, estado]);
+    
+    Logger.log(`📝 Log: ${accion} - ${usuario}`);
+  } catch (e) {
+    Logger.log('⚠️ Error en log: ' + e);
+  }
+}
+
+// ========================================
+// TESTS
+// ========================================
+
+function testObtenerUsuariosWrapper() {
+  const usuarios = obtenerTodosUsuariosGlobal();
+  Logger.log('✅ Usuarios:');
+  Logger.log(JSON.stringify(usuarios, null, 2));
+}
+
+function testObtenerLogsWrapper() {
+  const logs = obtenerLogsGlobal('TODOS', 5);
+  Logger.log('✅ Logs:');
+  Logger.log(JSON.stringify(logs, null, 2));
+}
+// ========================================
+// 🔧 CORRECCIONES CRÍTICAS PARA BACKEND
+// Agrega ESTO a tu Code.gs después de la línea 2465
+// ========================================
+
+/**
+ * ✅ FUNCIÓN 1: GUARDAR VERIFICACIÓN (FALTABA COMPLETAMENTE)
+ */
+function guardarVerificacion(ubicacion, validados, intrusos, faltantes, usuario) {
+  try {
+    Logger.log('💾 Guardando verificación...');
+    
+    const sm = new SheetManager();
+    const verificacionesSheet = sm.getOrCreateSheet('Verificaciones');
+    
+    // Validar sesión
+    const sessionResult = getSessionUser();
+    if (!sessionResult.success) {
+      return { success: false, message: "Sesión expirada" };
+    }
+    
+    const usuarioEmail = sessionResult.user.email;
+    const timestamp = new Date().toLocaleString("es-PA");
+    
+    // Calcular tasa de éxito
+    const totalEsperados = validados.length + faltantes.length;
+    const tasa = totalEsperados > 0 
+      ? ((validados.length / totalEsperados) * 100).toFixed(1) 
+      : 0;
+    
+    // Crear nota JSON
+    const notas = JSON.stringify({
+      ubicacion: ubicacion,
+      validados: validados.length,
+      intrusos: intrusos.length,
+      faltantes: faltantes.length,
+      tasa_exito: tasa + '%'
+    });
+    
+   verificacionesSheet.appendRow([
+  timestamp,                    // Fecha
+  ubicacion,                   // Ubicación
+  validados.length,            // Validados
+  intrusos.length,             // Intrusos
+  faltantes.length,            // Faltantes
+  tasa + '%',                  // Tasa_Éxito
+  usuarioEmail,                // Usuario
+  notas                        // Detalles (JSON)
+]);
+    
+    clearCacheInventario();
+    registrarLog('AUDITORIA', 'VERIFICACION', usuarioEmail, `Verificación de ${ubicacion}`, 'SUCCESS');
+    
+    Logger.log('✅ Verificación guardada');
+    
+    return {
+      success: true,
+      message: 'Verificación guardada correctamente',
+      resumen: {
+        ubicacion: ubicacion,
+        validados: validados.length,
+        intrusos: intrusos.length,
+        faltantes: faltantes.length,
+        tasa_exito: tasa + '%'
+      }
+    };
+    
+  } catch (error) {
+    Logger.log('❌ Error: ' + error);
+    return { success: false, message: 'Error: ' + error.toString() };
+  }
+}
+
+// ========================================
+// ✅ TEST: Probar que funciona
+// ========================================
+
+function testGuardarVerificacion() {
+  Logger.log('🧪 TEST: Guardar Verificación');
+  
+  const resultado = guardarVerificacion(
+    'Bodega A-1',
+    ['PART001', 'PART002', 'PART003'],
+    ['UNKNOWN001'],
+    ['PART004'],
+    'admin@suz.com.pa'
+  );
+  
+  Logger.log('Resultado:');
+  Logger.log(JSON.stringify(resultado, null, 2));
+}
+
+// ========================================
+// ✅ FUNCIÓN NUEVA: obtenerDatosVisualizador()
+// Agregada: 21-Oct-2025
+// Propósito: Obtener datos para el dashboard de estadísticas
+// ========================================
+
+function obtenerDatosVisualizador(fechaInicio, fechaFin, usuario) {
+  try {
+    Logger.log('📊 Obteniendo datos del visualizador...');
+    
+    // Validar sesión
+    const sessionResult = getSessionUser();
+    if (!sessionResult.success) {
+      return { success: false, message: "Sesión expirada" };
+    }
+    
+    const sm = new SheetManager();
+    
+    // Convertir fechas
+    const inicio = new Date(fechaInicio);
+    const fin = new Date(fechaFin);
+    fin.setHours(23, 59, 59, 999);
+    
+    Logger.log('🔍 Buscando datos entre: ' + inicio + ' y ' + fin);
+    Logger.log('👤 Usuario filter: ' + usuario);
+    
+    // ========== 1. OBTENER DATOS DE VERIFICACIONES ==========
+    const verificacionesSheet = sm.getOrCreateSheet('Verificaciones');
+    const datosVerificaciones = verificacionesSheet.getDataRange().getValues();
+    
+    let verificacionesFiltradas = [];
+    let sumaPrediccion = 0;
+    
+    for (let i = 1; i < datosVerificaciones.length; i++) {
+      const fila = datosVerificaciones[i];
+      const fechaStr = fila[0];
+      
+      if (fechaStr) {
+        const fecha = new Date(fechaStr);
+        const usuarioFila = fila[6] || '';
+        
+        if (fecha >= inicio && fecha <= fin) {
+          if (usuario === 'TODOS' || usuarioFila.toLowerCase().includes(usuario.toLowerCase())) {
+            verificacionesFiltradas.push({
+              fecha: fechaStr,
+              ubicacion: fila[1] || '',
+              validados: fila[2] || 0,
+              intrusos: fila[3] || 0,
+              faltantes: fila[4] || 0,
+              tasa: fila[5] || '0%',
+              usuario: usuarioFila
+            });
+            
+            const tasaStr = (fila[5] || '0%').toString().replace('%', '');
+            sumaPrediccion += parseFloat(tasaStr) || 0;
+          }
+        }
+      }
+    }
+    
+    // ========== 2. OBTENER DATOS DE AUDITORÍAS ==========
+    const auditoriasSheet = sm.getOrCreateSheet('Auditorías');
+    const datosAuditorias = auditoriasSheet.getDataRange().getValues();
+    
+    let recepcionesFiltradas = [];
+    
+    for (let i = 1; i < datosAuditorias.length; i++) {
+      const fila = datosAuditorias[i];
+      const fechaStr = fila[4];
+      
+      if (fechaStr) {
+        const fecha = new Date(fechaStr);
+        const usuarioFila = fila[5] || '';
+        const tipoOperacion = fila[2] || 'Auditoría';
+        
+        if (fecha >= inicio && fecha <= fin) {
+          if (usuario === 'TODOS' || usuarioFila.toLowerCase().includes(usuario.toLowerCase())) {
+            recepcionesFiltradas.push({
+              fecha: fechaStr,
+              tipo: tipoOperacion,
+              usuario: usuarioFila,
+              codigo: fila[1] || '',
+              cantidad: fila[3] || 0,
+              estado: 'Completado',
+              notas: fila[6] || ''
+            });
+          }
+        }
+      }
+    }
+    
+    // ========== 3. CALCULAR ESTADÍSTICAS ==========
+    const totalVerificaciones = verificacionesFiltradas.length;
+    const precisionPromedio = totalVerificaciones > 0 
+      ? (sumaPrediccion / totalVerificaciones).toFixed(1) + '%'
+      : '0%';
+    
+    const totalRecepciones = recepcionesFiltradas.filter(r => r.tipo === 'Recepción').length;
+    const totalAuditorias = recepcionesFiltradas.filter(r => r.tipo === 'Auditoría').length;
+    
+    const estadisticas = {
+      verificaciones: totalVerificaciones,
+      recepciones: totalRecepciones,
+      auditorias: totalAuditorias,
+      precisionPromedio: precisionPromedio
+    };
+    
+    Logger.log('📊 Estadísticas: ' + JSON.stringify(estadisticas));
+    
+    // ========== 4. COMBINAR OPERACIONES ==========
+    const operaciones = [
+      ...verificacionesFiltradas.map(v => ({
+        fecha: v.fecha,
+        tipo: 'Verificación',
+        usuario: v.usuario,
+        codigo: v.ubicacion,
+        estado: v.tasa
+      })),
+      ...recepcionesFiltradas.map(r => ({
+        fecha: r.fecha,
+        tipo: r.tipo,
+        usuario: r.usuario,
+        codigo: r.codigo,
+        estado: 'Completado'
+      }))
+    ];
+    
+    operaciones.sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
+    
+    Logger.log('✅ Datos obtenidos. Total operaciones: ' + operaciones.length);
+    
+    return {
+      success: true,
+      message: 'Datos cargados correctamente',
+      estadisticas: estadisticas,
+      operaciones: operaciones,
+      filtros: {
+        fechaInicio: fechaInicio,
+        fechaFin: fechaFin,
+        usuario: usuario
+      }
+    };
+    
+  } catch (error) {
+    Logger.log('❌ Error: ' + error);
+    return {
+      success: false,
+      message: 'Error al obtener datos: ' + error.toString()
+    };
+  }
+}
+
+// ========================================
+// ✅ FUNCIÓN NUEVA: generarReporteVisualizadorPDF()
+// Agregada: 21-Oct-2025
+// Propósito: Generar reporte PDF descargable
+// ========================================
+
+function generarReporteVisualizadorPDF(fechaInicio, fechaFin, usuario) {
+  try {
+    Logger.log('📄 Generando reporte PDF...');
+    
+    const datos = obtenerDatosVisualizador(fechaInicio, fechaFin, usuario);
+    
+    if (!datos.success) {
+      return { success: false, message: datos.message };
+    }
+    
+    const doc = DocumentApp.create('Reporte Verificaciones ' + new Date().toLocaleDateString('es-PA'));
+    const body = doc.getBody();
+    
+    const titulo = body.appendParagraph('REPORTE DE VERIFICACIONES');
+    titulo.setHeading(DocumentApp.ParagraphHeading.HEADING1);
+    titulo.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+    
+    const subtitulo = body.appendParagraph(`Período: ${fechaInicio} a ${fechaFin}`);
+    subtitulo.setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+    
+    body.appendParagraph('ESTADÍSTICAS GENERALES');
+    body.appendParagraph('Verificaciones: ' + datos.estadisticas.verificaciones);
+    body.appendParagraph('Recepciones: ' + datos.estadisticas.recepciones);
+    body.appendParagraph('Auditorías: ' + datos.estadisticas.auditorias);
+    body.appendParagraph('Precisión Promedio: ' + datos.estadisticas.precisionPromedio);
+    
+    body.appendParagraph('DETALLE DE OPERACIONES');
+    
+    // ✅ CORRECCIÓN: Crear tabla con número correcto de filas y columnas
+    const numFilas = Math.min(datos.operaciones.length, 50) + 1; // +1 para el header
+    const table = body.appendTable(numFilas, 5);
+    
+    // ✅ CORRECCIÓN: Crear encabezados usando setText() en lugar de appendParagraph()
+    const headerRow = table.getRow(0);
+    const headers = ['Fecha', 'Tipo', 'Usuario', 'Código', 'Estado'];
+    
+    headers.forEach((header, idx) => {
+      const cell = headerRow.getCell(idx);
+      const text = cell.editAsText();
+      text.setText(header);
+      text.setBold(true);
+    });
+    
+    // ✅ CORRECCIÓN: Llenar datos usando setText() en lugar de appendParagraph()
+    datos.operaciones.slice(0, 50).forEach((op, idx) => {
+      const row = table.getRow(idx + 1);
+      row.getCell(0).setText(op.fecha || '');
+      row.getCell(1).setText(op.tipo || '');
+      row.getCell(2).setText(op.usuario || '');
+      row.getCell(3).setText(op.codigo || '');
+      row.getCell(4).setText(op.estado || '');
+    });
+    
+    doc.saveAndClose();
+    
+    const fileId = doc.getId();
+    const url = `https://docs.google.com/document/d/${fileId}/export?format=pdf`;
+    
+    Logger.log('✅ PDF generado: ' + url);
+    
+    return {
+      success: true,
+      message: 'Reporte generado correctamente',
+      url: url
+    };
+    
+  } catch (error) {
+    Logger.log('❌ Error: ' + error);
+    return {
+      success: false,
+      message: 'Error al generar reporte: ' + error.toString()
+    };
+  }
+}
